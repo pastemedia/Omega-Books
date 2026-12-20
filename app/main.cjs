@@ -4,6 +4,7 @@ const {
   rewardAction,
   buyingAction,
   jobAction,
+  fulfil,
   guardShift,
   distribute,
   types,
@@ -240,6 +241,20 @@ else
         if (screenWindow) screenWindow.webContents.send("bill", b);
         return !!screenWindow;
       }
+      if (m === "fulfil") {
+        const old = get();
+        if (old.rev !== a) throw Error("Reopen company to refresh orders");
+        const data = fulfil(old, b, user, role);
+        daily();
+        transaction(() => {
+          db.prepare("update books set data=? where id=?").run(
+            JSON.stringify(data),
+            id,
+          );
+          log("Fulfilment · " + b.type + " · " + b.id);
+        });
+        return data;
+      }
       if (m === "jobs") {
         const old = get();
         if (old.rev !== a) throw Error("Reopen company to refresh production");
@@ -366,6 +381,8 @@ else
         )
           throw Error("Owner only");
         const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+        if (!same(old.fulfilment, a.fulfilment))
+          throw Error("Use fulfilment controls");
         if (!same(old.jobs, a.jobs)) throw Error("Use production controls");
         if (!same(old.buying, a.buying))
           throw Error("Use procurement controls");

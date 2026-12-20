@@ -552,17 +552,31 @@ function Invoice({ d, balance }) {
           {d.table} {d.guests ? " · " + d.guests + " guests" : ""}
         </b>
       </div>
+      {d.promised && <p>Promised delivery · {d.promised}</p>}
+      {d.dueDate && <p>Payment due · {d.dueDate}</p>}
+      {d.orderNo && (
+        <p>
+          Sales order · {d.orderNo}
+          {d.invoiceId ? " · Delivery record only" : ""}
+        </p>
+      )}
       {!k && (d.place || d.vendorRef || d.sourceNo) && (
         <small>
           {[
             d.place && "Place of supply " + d.place,
             d.vendorRef && "Supplier ref " + d.vendorRef,
             d.sourceNo &&
-              (d.kind === "Goods receipt"
-                ? "Purchase order "
-                : d.receiptId
-                  ? "Goods receipt "
-                  : "Original invoice ") + d.sourceNo,
+              (d.advanceId
+                ? "Receipt "
+                : d.salesOrderId
+                  ? d.invoiceId
+                    ? "Invoice "
+                    : "Delivery challan "
+                  : d.kind === "Goods receipt"
+                    ? "Purchase order "
+                    : d.receiptId
+                      ? "Goods receipt "
+                      : "Original invoice ") + d.sourceNo,
           ]
             .filter(Boolean)
             .join(" · ")}
@@ -661,7 +675,8 @@ function Invoice({ d, balance }) {
                   {d.second > 0 &&
                     " + " + (d.secondary || "UPI") + " " + M(paise(d.second))}
                   {balance !== d.total - d.paid &&
-                    " · Later payments " + M(d.total - d.paid - balance)}
+                    " · Later payments / advances " +
+                      M(d.total - d.paid - balance)}
                   {d.change > 0 && " · Change " + M(d.change)}
                 </p>
               )}

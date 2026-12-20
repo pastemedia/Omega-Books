@@ -418,6 +418,27 @@ const { _electron } = require("playwright-core"),
       (await call("open", "Acme", "Owner", "secret77")).data.docs[0].receiptId,
       receipt.docs[0].id,
     );
+    const so = post(billed, {
+      ...blank("Sales order"),
+      party: "seller",
+      lines: [{ ...billed.items[0], price: 10000, qty: 2 }],
+    });
+    so.rev++;
+    await call("save", so, "Sales order");
+    const dispatch = {
+      type: "dispatch",
+      id: so.docs[0].id,
+      rows: [{ qty: 1, batch: "PO1" }],
+      date: blank().date,
+    };
+    await call("open", "Acme", "Clerk", "testing77");
+    await assert.rejects(call("fulfil", so.rev, dispatch));
+    await call("open", "Acme", "Owner", "secret77");
+    const shipped = await call("fulfil", so.rev, dispatch);
+    await assert.rejects(call("fulfil", so.rev, dispatch));
+    const latest = (await call("open", "Acme", "Owner", "secret77")).data;
+    assert.equal(latest.docs[1].invoiceId, shipped.docs[0].id);
+    assert.equal(latest.items[0].stock, so.items[0].stock - 1);
     console.log("Desktop OK", folder);
   } finally {
     await app.close();

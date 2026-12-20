@@ -1,3 +1,5 @@
+import { Fulfilment } from "./fulfilment";
+import { fulfil, salesProgress, collections } from "./model";
 import { Jobs } from "./jobs";
 import { jobAction } from "./model";
 import { Buying } from "./buying";
@@ -53,6 +55,7 @@ const icons: any = {
   Drawer: I.Wallet,
   Rewards: I.Gift,
   Sales: I.ReceiptText,
+  Fulfilment: I.Truck,
   Purchases: I.ShoppingBag,
   Procurement: I.ClipboardCheck,
   Inventory: I.Package,
@@ -365,6 +368,32 @@ function App() {
       else await open();
     });
   }, []);
+  async function applyFulfil(op) {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      const next = desk
+        ? await desk("fulfil", db.rev, op)
+        : fulfil(db, op, username || "Demo", role);
+      if (!desk) localStorage.books = JSON.stringify(next);
+      D(next);
+      flash("Fulfilment updated");
+      return next;
+    } catch (e) {
+      flash(e);
+    } finally {
+      busy.current = false;
+    }
+  }
+  function startReceipt(party, target, amount) {
+    if (
+      (x.lines.length || x.amount) &&
+      !confirm("Replace current draft? Hold it first to keep it.")
+    )
+      return;
+    X({ ...blank("Receipt"), party, target, amount: amount / 100 });
+    go(pos);
+  }
   async function applyJob(op) {
     if (busy.current) return;
     busy.current = true;
@@ -513,6 +542,7 @@ function App() {
           "Expenses",
           "Purchases",
           "Procurement",
+          "Fulfilment",
           "Payments",
           "Warehouses",
           "Rewards",
@@ -542,7 +572,9 @@ function App() {
     V(obj);
     B(name);
   }
-  function go(p) {
+  const [dueOnly, showDue] = state(false);
+  function go(p, reminders = false) {
+    showDue(reminders === true);
     if (!visiblePage(p)) return flash("Module unavailable");
     more(100);
     L([...history, page]);
@@ -975,6 +1007,7 @@ function App() {
         ]
       : [];
   const keys: any = {
+    "Ctrl+m": ["Payment reminders", () => go("Fulfilment", true)],
     "Ctrl+g": ["Cash drawer", () => go("Drawer")],
     "Ctrl+1": ["Pay by cash", () => payVia("Cash")],
     "Ctrl+2": ["Pay by UPI", () => payVia("UPI")],
@@ -1002,7 +1035,9 @@ function App() {
     F7: ["Recall", () => modal("Held bills")],
     F8: [
       "Payment",
-      () => !["Production", "Adjustment"].includes(x.kind) && modal("Payment"),
+      () =>
+        !["Production", "Adjustment", "Sales order"].includes(x.kind) &&
+        modal("Payment"),
     ],
     F9: ["Save & print", () => commit(true)],
     F10: ["Discount", () => focus("#discount")],
@@ -1183,15 +1218,17 @@ function App() {
   const map: any = {
     Procurement: ["Purchase order"],
     Purchases: ["Purchase", "Purchase order", "Purchase return"],
+    Fulfilment: ["Sales order"],
     Sales: [
       "Sale",
+      "Sales order",
       "Quotation",
       "Proforma",
       "Delivery challan",
       "Sales return",
     ],
     Expenses: ["Expense"],
-    Payments: ["Receipt", "Supplier payment"],
+    Payments: ["Receipt", "Supplier payment", "Advance applied"],
     Manufacturing: ["Production"],
     Restaurant: ["KOT"],
   };
@@ -1260,30 +1297,34 @@ function App() {
             <b>{d.no}</b>
             <small>{d.kind}</small>
           </>,
-          d.operator || d.person?.name || "Walk-in",
+          d.person?.name || d.operator || "Walk-in",
           time(d.date),
           <em className={outstanding(d) > 0 ? "due" : ""}>
-            {d.jobId
-              ? "Posted"
-              : d.kind === "Purchase order"
-                ? orderStatus(db, d).status
-                : d.kind === "Goods receipt"
-                  ? "Received"
-                  : [
-                        "Quotation",
-                        "Delivery challan",
-                        "KOT",
-                        "Proforma",
-                        "Purchase order",
-                        "Production",
-                        "Adjustment",
-                      ].includes(d.kind)
-                    ? "Issued"
-                    : outstanding(d) > 0
-                      ? outstanding(d) < d.total
-                        ? "Partial"
-                        : "Unpaid"
-                      : "Paid"}
+            {d.kind === "Sales order"
+              ? salesProgress(db, d).status
+              : d.kind === "Advance applied"
+                ? "Applied"
+                : d.jobId
+                  ? "Posted"
+                  : d.kind === "Purchase order"
+                    ? orderStatus(db, d).status
+                    : d.kind === "Goods receipt"
+                      ? "Received"
+                      : [
+                            "Quotation",
+                            "Delivery challan",
+                            "KOT",
+                            "Proforma",
+                            "Purchase order",
+                            "Production",
+                            "Adjustment",
+                          ].includes(d.kind)
+                        ? "Issued"
+                        : outstanding(d) > 0
+                          ? outstanding(d) < d.total
+                            ? "Partial"
+                            : "Unpaid"
+                          : "Paid"}
           </em>,
           <b>{M(d.total)}</b>,
         ])}
@@ -1295,6 +1336,8 @@ function App() {
     sales = docs.filter((d) => d.kind === "Sale"),
     now = sales.filter((d) => d.date === today);
   function overview() {
+    const reminders =
+      role === "Cashier" ? [] : collections(db).filter((r) => r.followUpDue);
     const totals = new Map();
     for (const d of sales)
       for (const l of d.lines) {
@@ -1347,6 +1390,14 @@ function App() {
         .join(" ");
     return (
       <>
+        {!!reminders.length && (
+          <button className="dueNotice" onClick={() => go("Fulfilment", true)}>
+            <I.Bell />
+            Payment follow-ups due · {reminders.length} ·{" "}
+            {M(sum(reminders, (r) => r.amount))}
+            <I.ArrowRight />
+          </button>
+        )}
         <div className="stats">
           {[
             [
@@ -1869,7 +1920,11 @@ function App() {
                   ? reprice(db, { ...n, points: 0, rewardSource: "" })
                   : n),
                 target:
-                  n.party !== x.party || n.date !== x.date ? "" : x.target,
+                  x.target === "advance"
+                    ? "advance"
+                    : n.party !== x.party || n.date !== x.date
+                      ? ""
+                      : x.target,
               })
             }
             fields={[
@@ -1894,6 +1949,11 @@ function App() {
                   ]
                 : []),
               ["date", "Date", "date"],
+              ...(x.kind === "Sale" && x.party
+                ? [["dueDate", "Payment due", "date", { min: x.date }]]
+                : x.kind === "Sales order"
+                  ? [["promised", "Promised delivery", "date", { min: x.date }]]
+                  : []),
               ...(!cash.includes(x.kind) && db.distribution?.sites?.length
                 ? [
                     [
@@ -1924,6 +1984,7 @@ function App() {
                       "Proforma",
                       "Purchase order",
                       "Delivery challan",
+                      "Sales order",
                     ].includes(x.kind)
                       ? [["place", "Place of supply"]]
                       : []),
@@ -2129,7 +2190,11 @@ function App() {
           </h2>
           <div className="row">
             <button onClick={() => commit(true)}>Save & print · F9</button>
-            {x.kind === "Purchase order" ? (
+            {x.kind === "Sales order" ? (
+              <button className="primary" onClick={() => commit()}>
+                Save sales order
+              </button>
+            ) : x.kind === "Purchase order" ? (
               <button className="primary" onClick={() => commit()}>
                 Submit for approval
               </button>
@@ -2214,11 +2279,13 @@ function App() {
           ]}
         />
         <div className="tabs">
-          {map[page]?.filter(allowedKind).map((k) => (
-            <button key={k} onClick={() => start(k)}>
-              + {k}
-            </button>
-          ))}
+          {map[page]
+            ?.filter((k) => types.includes(k) && allowedKind(k))
+            .map((k) => (
+              <button key={k} onClick={() => start(k)}>
+                + {k}
+              </button>
+            ))}
         </div>
         {page === "Reports" && (
           <>
@@ -2866,7 +2933,41 @@ function App() {
                     Open procurement
                   </button>
                 )}
-              {["Proforma", "Quotation", "Delivery challan"].includes(v.kind) &&
+              {(v.kind === "Sales order" || v.salesOrderId) &&
+                role !== "Cashier" && (
+                  <button onClick={() => go("Fulfilment")}>
+                    Open fulfilment
+                  </button>
+                )}
+              {["Proforma", "Quotation"].includes(v.kind) &&
+                role !== "Cashier" && (
+                  <button
+                    onClick={() => {
+                      if (
+                        (x.lines.length || x.amount) &&
+                        !confirm("Replace current draft?")
+                      )
+                        return;
+                      X({
+                        ...blank("Sales order"),
+                        lines: v.lines,
+                        party: v.party,
+                        site: v.site,
+                        place: v.place,
+                        inter: v.inter,
+                        discount: v.discount,
+                        note: "From " + v.no,
+                      });
+                      go(pos);
+                    }}
+                  >
+                    Create sales order
+                  </button>
+                )}
+              {!v.invoiceId &&
+                ["Proforma", "Quotation", "Delivery challan"].includes(
+                  v.kind,
+                ) &&
                 role !== "Cashier" && (
                   <button
                     onClick={() => {
@@ -3226,7 +3327,18 @@ function App() {
                   })}
                 </span>
               </div>
-              {page === "Manufacturing" ? (
+              {page === "Fulfilment" ? (
+                <Fulfilment
+                  key={String(dueOnly)}
+                  dueOnly={dueOnly}
+                  db={db}
+                  apply={applyFulfil}
+                  receipt={startReceipt}
+                  preview={preview}
+                  Table={Table}
+                  csv={csv}
+                />
+              ) : page === "Manufacturing" ? (
                 <Jobs
                   db={db}
                   apply={applyJob}

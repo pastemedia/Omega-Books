@@ -493,3 +493,96 @@ test("work orders respect tracked inputs and finished serials", () => {
   assert.equal(lotQty(finished.items[1], "", "S-1"), 1);
   assert.equal(finished.docs[0].movements[0].code, "S-1, S-2");
 });
+const {
+  fulfil,
+  salesProgress,
+  advanceLeft,
+  collections,
+  balances,
+} = require("./app/logic.cjs");
+const service = (b, a, role = "Manager") =>
+  fulfil(b, { date: "2026-04-04", ...a }, "Ops", role);
+function salesOrder() {
+  const b = factory();
+  return record(b, "Sales order", {
+    lines: [{ ...b.items[0], qty: 4 }],
+    discount: 10,
+  });
+}
+test("partial dispatch posts exactly one stock and revenue entry per linked pair", () => {
+  const b = salesOrder(),
+    order = b.docs[0];
+  const a = {
+    type: "dispatch",
+    id: order.id,
+    rows: [{ qty: 1 }],
+    dueDate: "2026-04-10",
+  };
+  assert.equal(order.paid, 0);
+  assert.throws(() => service(b, a, "Cashier"));
+  assert.throws(() => service(b, { ...a, dueDate: "2026-04-01" }));
+  const part = service(b, a);
+  const [invoice, challan] = part.docs;
+  assert.equal(challan.invoiceId, invoice.id);
+  assert.equal(challan.movements.length, 0);
+  assert.deepEqual(voucher(challan), []);
+  assert.equal(part.items[0].stock, 9);
+  assert.equal(salesProgress(part, order).status, "Partial");
+  assert.throws(() => service(part, { ...a, rows: [{ qty: 4 }] }));
+  const full = service(part, { ...a, rows: [{ qty: 3 }] });
+  assert.equal(full.items[0].stock, 6);
+  assert.equal(full.docs[0].total + invoice.total, order.total);
+  assert.equal(books(full).rows.get("Receivables").closing, order.total);
+  assert.equal(books(full).gap, 0);
+  assert.equal(salesProgress(full, order).status, "Delivered");
+  assert.throws(() => service(full, a));
+});
+test("order cancellation and finance locks prevent further goods issues", () => {
+  const b = salesOrder(),
+    id = b.docs[0].id;
+  assert.throws(() => service(b, { type: "close", id }));
+  const closed = service(b, {
+    type: "close",
+    id,
+    note: "Cancelled by customer",
+  });
+  const a = { type: "dispatch", id, rows: [{ qty: 1 }] };
+  assert.throws(() => service(closed, a));
+  assert.throws(() => service({ ...b, finance: { lock: "2026-04-04" } }, a));
+  assert.equal(closed.items[0].stock, 10);
+});
+test("advance allocation is noncash, date checked and limited to same customer and open amount", () => {
+  const b = record(factory(), "Receipt", { target: "advance", amount: 300 });
+  const original = b.docs[0];
+  const sold = record(b, "Sale", { method: "Credit", dueDate: "2026-04-10" });
+  const invoice = sold.docs[0].id;
+  const op = { type: "advance", id: original.id, invoice, amount: 10000 };
+  assert.throws(() => service(sold, { ...op, date: "2026-04-01" }));
+  assert.throws(() => service(sold, { ...op, amount: 24000 }));
+  assert.throws(() =>
+    service(
+      {
+        ...sold,
+        docs: [{ ...sold.docs[0], party: "other" }, ...sold.docs.slice(1)],
+      },
+      op,
+    ),
+  );
+  const partial = service(sold, op);
+  assert.equal(advanceLeft(partial.docs, original), 20000);
+  assert.equal(balances(partial.docs).get(invoice), 13600);
+  assert.equal(books(partial).rows.get("Customer advances").closing, -20000);
+  assert.equal(books(partial).rows.get("Receivables").closing, 13600);
+  assert.deepEqual(tenderTotals(partial.docs), tenderTotals(sold.docs));
+  assert.equal(collections(partial, "2026-04-12")[0].days, 2);
+  const noted = service(partial, {
+    type: "follow",
+    id: invoice,
+    note: "Copy requested",
+  });
+  assert.equal(collections(noted)[0].last.note, "Copy requested");
+  const full = service(noted, { ...op, amount: 13600 });
+  assert.equal(collections(full).length, 0);
+  assert.throws(() => service(full, op));
+  assert.equal(advanceLeft(full.docs, original), 6400);
+});

@@ -20,6 +20,7 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var model_exports = {};
 __export(model_exports, {
   activeShift: () => activeShift,
+  advanceLeft: () => advanceLeft,
   available: () => available,
   balances: () => balances,
   blank: () => blank,
@@ -28,12 +29,15 @@ __export(model_exports, {
   calculate: () => calculate,
   cash: () => cash,
   chart: () => chart,
+  collections: () => collections,
   couponUses: () => couponUses,
   date: () => date,
   diningTable: () => diningTable,
+  dispatchDraft: () => dispatchDraft,
   distribute: () => distribute,
   financeAction: () => financeAction,
   fresh: () => fresh,
+  fulfil: () => fulfil,
   giftBalance: () => giftBalance,
   groups: () => groups,
   gstWorking: () => gstWorking,
@@ -62,6 +66,7 @@ __export(model_exports, {
   rewardAction: () => rewardAction,
   rewardBalance: () => rewardBalance,
   rupeeWords: () => rupeeWords,
+  salesProgress: () => salesProgress,
   shiftAction: () => shiftAction,
   splitOrder: () => splitOrder,
   stockHistory: () => stockHistory,
@@ -228,7 +233,10 @@ function voucher(d) {
     if (d.reward?.gift) put("Gift vouchers", dir * d.reward.gift);
     put(d.secondary || "UPI", dir * split);
   }
-  if (d.kind === "Material issue") {
+  if (d.kind === "Advance applied") {
+    put("Customer advances", d.total);
+    put("Receivables", -d.total);
+  } else if (d.kind === "Material issue") {
     put("Work in progress", d.total);
     put("Inventory", -d.total);
   } else if (d.kind === "Production costs") {
@@ -536,7 +544,8 @@ var types = [
   "Expense",
   "Production",
   "Adjustment",
-  "KOT"
+  "KOT",
+  "Sales order"
 ];
 var cash = ["Receipt", "Supplier payment", "Expense"];
 function blank(kind = "Sale") {
@@ -680,6 +689,14 @@ function post(db, x) {
     throw Error("Unknown warehouse");
   x = production(x, db.items);
   const t = quote(db, x), k = x.kind, items = db.items.map((i) => ({ ...i })), person = db.parties.find((p) => p.id === x.party);
+  if (x.salesOrderId || x.advanceId || x.invoiceId)
+    throw Error("Use fulfilment controls");
+  if (k === "Sales order" && !person) throw Error("Choose a customer");
+  const deadline = k === "Sale" ? x.dueDate : k === "Sales order" ? x.promised : "";
+  if (deadline) {
+    openDate({}, deadline);
+    if (deadline < x.date) throw Error("Due date precedes document date");
+  }
   if (x.jobId) throw Error("Use production controls");
   if (x.receiptId || x.purchaseOrderId)
     throw Error("Use procurement for linked receipts");
@@ -699,7 +716,7 @@ function post(db, x) {
       "IRN required. Use a proforma and complete registration externally."
     );
   const gift = t.reward?.gift || 0;
-  const paid = x.method === "Credit" ? gift : x.paid === "" ? t.total : paise(x.paid) + gift;
+  const paid = k === "Sales order" ? 0 : x.method === "Credit" ? gift : x.paid === "" ? t.total : paise(x.paid) + gift;
   if (!Number.isSafeInteger(paid) || paid < gift || !Number.isSafeInteger(paise(x.second)) || paise(x.second) < 0 || paise(x.second) > Math.min(paid, t.total) - gift)
     throw Error("Invalid payment");
   if (!person && (["Receipt", "Supplier payment"].includes(k) || paid < t.total))
@@ -774,7 +791,8 @@ function post(db, x) {
     "EX",
     "PR",
     "AD",
-    "KT"
+    "KT",
+    "SO"
   ][types.indexOf(k)] + "-" + y + "-";
   const no = prefix + String(1 + db.docs.filter((d) => d.no.startsWith(prefix)).length).padStart(
     4,
@@ -1239,18 +1257,28 @@ function distribute(db, a) {
   return { ...db, items, distribution };
 }
 function tier(db, x, item, qty) {
-  if (!["Sale", "Quotation", "Proforma", "Delivery challan", "KOT"].includes(
-    x.kind
-  ))
+  if (![
+    "Sale",
+    "Quotation",
+    "Proforma",
+    "Delivery challan",
+    "Sales order",
+    "KOT"
+  ].includes(x.kind))
     return;
   return db.distribution?.rules?.filter(
     (r) => r.item === item.id && (!r.party || r.party === x.party) && qty >= r.min
   ).sort((a, b) => Number(!!b.party) - Number(!!a.party) || b.min - a.min)[0];
 }
 function reprice(db, x) {
-  if (!["Sale", "Quotation", "Proforma", "Delivery challan", "KOT"].includes(
-    x.kind
-  ))
+  if (![
+    "Sale",
+    "Quotation",
+    "Proforma",
+    "Delivery challan",
+    "Sales order",
+    "KOT"
+  ].includes(x.kind))
     return x;
   return {
     ...x,
@@ -2115,9 +2143,196 @@ function productMargins(db) {
   }
   return [...result.values()];
 }
+function salesProgress(db, order) {
+  const shipments = db.docs.filter(
+    (d) => d.kind === "Sale" && d.salesOrderId === order.id
+  );
+  const remaining = order.lines.map(
+    (l, j) => units(
+      l.qty - sum(
+        shipments.flatMap((d) => d.lines).filter((r) => r.salesLine === j),
+        (r) => r.qty
+      )
+    )
+  );
+  const closed = db.fulfilment?.closures?.find((c) => c.id === order.id);
+  return {
+    shipments,
+    remaining,
+    closed,
+    status: closed ? "Closed" : remaining.every((n) => !n) ? "Delivered" : shipments.length ? "Partial" : "Open"
+  };
+}
+function advanceLeft(docs, receipt) {
+  if (receipt.kind !== "Receipt" || !Array.isArray(receipt.allocations))
+    return 0;
+  return receipt.total - sum(receipt.allocations, (p) => p.amount) - sum(
+    docs.filter(
+      (d) => d.kind === "Advance applied" && d.advanceId === receipt.id
+    ),
+    (d) => d.total
+  );
+}
+function collections(db, today = date()) {
+  const due = balances(db.docs);
+  return db.docs.filter((d) => d.kind === "Sale" && due.get(d.id) > 0).map((d) => {
+    const last = db.fulfilment?.notes?.find((n) => n.id === d.id);
+    const days = d.dueDate ? Math.round((Date.parse(today) - Date.parse(d.dueDate)) / 864e5) : null;
+    return {
+      d,
+      amount: due.get(d.id),
+      last,
+      followUpDue: last?.next ? last.next <= today : days !== null && days >= 0,
+      days,
+      status: days === null ? "No due date" : days > 0 ? days + " days overdue" : days === 0 ? "Due today" : "Upcoming"
+    };
+  }).sort((a, b) => (b.days ?? -Infinity) - (a.days ?? -Infinity));
+}
+function dispatchDraft(db, order, a) {
+  if (order?.kind !== "Sales order" || a.date < order.date)
+    throw Error("Check order and dispatch date");
+  const { remaining, status } = salesProgress(db, order);
+  if (!["Open", "Partial"].includes(status))
+    throw Error("Order already fulfilled or closed");
+  if (order.settings.tax !== db.settings.tax || order.settings.inclusive !== db.settings.inclusive)
+    throw Error("Tax settings changed. Review this order first.");
+  let discount = 0;
+  const lines = order.lines.flatMap((l, j) => {
+    const r = a.rows?.[j], qty = r?.qty ?? 0;
+    if (!Number.isFinite(qty) || qty < 0 || qty > remaining[j] || units(qty) !== qty)
+      throw Error("Check dispatch quantity for " + l.name);
+    if (!qty) return [];
+    const i = db.items.find((i2) => i2.id === l.id);
+    if (!i || !!i.service !== !!l.service)
+      throw Error("Review product " + l.name);
+    const part = l.part || 0;
+    discount += Math.round(part * remaining[j] / l.qty) - Math.round(part * (remaining[j] - qty) / l.qty);
+    return [
+      {
+        ...l,
+        salesLine: j,
+        qty,
+        cost: i.cost,
+        batch: i.tracking ? r.batch || "" : i.batch,
+        serials: r.serials || "",
+        expiry: i.tracking ? "" : i.expiry
+      }
+    ];
+  });
+  return {
+    ...blank("Sale"),
+    party: order.party,
+    site: order.site,
+    inter: order.inter,
+    place: order.place,
+    method: "Credit",
+    date: a.date,
+    dueDate: a.dueDate,
+    lines,
+    discount: discount / 100,
+    note: a.note || ""
+  };
+}
+function fulfil(db, a, user, role) {
+  if (!["Owner", "Manager"].includes(role))
+    throw Error("Manager or owner required");
+  const source = db.docs.find((d) => d.id === a.id);
+  if (!source) throw Error("Document unavailable");
+  const f = db.fulfilment || {}, next = { ...db, rev: db.rev + 1 };
+  const note = String(a.note || "").trim();
+  if (a.type === "follow") {
+    if (!note || source.kind !== "Sale" || !(balances(db.docs).get(a.id) > 0))
+      throw Error("Enter a note for an outstanding invoice");
+    if (a.next) {
+      openDate({}, a.next);
+      if (a.next < date())
+        throw Error("Choose today or a later follow-up date");
+    }
+    next.fulfilment = {
+      ...f,
+      notes: [
+        { id: a.id, note, next: a.next, user, date: date() },
+        ...f.notes || []
+      ]
+    };
+    return next;
+  }
+  openDate(db, a.date);
+  if (a.date < source.date) throw Error("Date precedes original document");
+  if (a.type === "close") {
+    if (!note || source.kind !== "Sales order" || !["Open", "Partial"].includes(salesProgress(db, source).status))
+      throw Error("Select an open order and enter a reason");
+    next.fulfilment = {
+      ...f,
+      closures: [{ id: a.id, note, date: a.date, user }, ...f.closures || []]
+    };
+    return next;
+  }
+  if (a.type === "advance") {
+    const sale = db.docs.find((d2) => d2.id === a.invoice && d2.kind === "Sale");
+    if (!sale || sale.party !== source.party || sale.date > a.date || !Number.isSafeInteger(a.amount) || a.amount <= 0 || a.amount > advanceLeft(db.docs, source) || a.amount > balances(db.docs).get(sale.id))
+      throw Error("Check invoice, customer, date and available advance");
+    const d = {
+      ...blank("Advance applied"),
+      no: "AA-" + String(
+        db.docs.filter((d2) => d2.kind === "Advance applied").length + 1
+      ).padStart(5, "0"),
+      party: source.party,
+      person: source.person,
+      date: a.date,
+      time: Date.now(),
+      method: "Advance",
+      settings: db.settings,
+      net: 0,
+      tax: 0,
+      cgst: 0,
+      sgst: 0,
+      igst: 0,
+      total: a.amount,
+      paid: 0,
+      change: 0,
+      advanceId: source.id,
+      sourceNo: source.no,
+      allocations: [{ id: sale.id, no: sale.no, amount: a.amount }],
+      movements: [],
+      note,
+      operator: user
+    };
+    next.docs = [d, ...db.docs];
+    return next;
+  }
+  if (a.type !== "dispatch") throw Error("Unknown action");
+  guardShift(db, user, "Sale");
+  const draft = dispatchDraft(db, source, a);
+  const result = post(db, draft);
+  const invoice = result.docs[0];
+  const challan = post(db, {
+    ...draft,
+    id: uid(),
+    kind: "Delivery challan",
+    discount: invoice.discount,
+    lines: invoice.lines
+  }).docs[0];
+  Object.assign(challan, {
+    invoiceId: invoice.id,
+    sourceNo: invoice.no,
+    salesOrderId: source.id,
+    orderNo: source.no,
+    operator: user,
+    dueDate: ""
+  });
+  Object.assign(invoice, {
+    salesOrderId: source.id,
+    orderNo: source.no,
+    sourceNo: challan.no,
+    operator: user
+  });
+  return { ...result, rev: next.rev, docs: [invoice, challan, ...db.docs] };
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   activeShift,
+  advanceLeft,
   available,
   balances,
   blank,
@@ -2126,12 +2341,15 @@ function productMargins(db) {
   calculate,
   cash,
   chart,
+  collections,
   couponUses,
   date,
   diningTable,
+  dispatchDraft,
   distribute,
   financeAction,
   fresh,
+  fulfil,
   giftBalance,
   groups,
   gstWorking,
@@ -2160,6 +2378,7 @@ function productMargins(db) {
   rewardAction,
   rewardBalance,
   rupeeWords,
+  salesProgress,
   shiftAction,
   splitOrder,
   stockHistory,

@@ -179,7 +179,10 @@ export function voucher(d) {
     if (d.reward?.gift) put("Gift vouchers", dir * d.reward.gift);
     put(d.secondary || "UPI", dir * split);
   }
-  if (d.kind === "Material issue") {
+  if (d.kind === "Advance applied") {
+    put("Customer advances", d.total);
+    put("Receivables", -d.total);
+  } else if (d.kind === "Material issue") {
     put("Work in progress", d.total);
     put("Inventory", -d.total);
   } else if (d.kind === "Production costs") {
