@@ -875,3 +875,8 @@ output {
 .procurement .receiptLine{display:grid;grid-template-columns:1fr 2fr;gap:16px;align-items:center;margin:10px 0}
 .procurement .tabs{margin-bottom:16px}
 .procurement select{max-width:100%}
+.factory article h3{margin:18px 0 12px}
+.factory .row h3{margin:0}
+.factory .form{margin:14px 0}
+.factory article>label,.factory article>div>label{display:block;max-width:340px;margin:10px 0}
+.factory .tabs{flex-wrap:wrap}

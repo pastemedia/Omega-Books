@@ -195,6 +195,7 @@ export function post(db: any, x: any) {
     k = x.kind,
     items = db.items.map((i) => ({ ...i })),
     person = db.parties.find((p) => p.id === x.party);
+  if (x.jobId) throw Error("Use production controls");
   if (x.receiptId || x.purchaseOrderId)
     throw Error("Use procurement for linked receipts");
   if (k === "Purchase order" && !person) throw Error("Choose a supplier");
@@ -442,6 +443,7 @@ export function fresh(name: string, demo = false) {
             : "Parts",
     service: i === 16,
   }));
+  db.items[0].bom = [{ id: db.items[17].id, qty: 2 }];
   db.parties = [
     "Aarav Sharma",
     "Nina Kapoor",
@@ -1692,4 +1694,263 @@ export function buyingAction(db, a, user, role) {
   };
   receipt.rev = next.rev;
   return receipt;
+}
+
+export function materialPlan(db, site) {
+  const totals = new Map<string, any>();
+  for (const job of db.jobs || []) {
+    if (job.status !== "Planned" || job.site !== site) continue;
+    for (const part of job.parts) {
+      const row = totals.get(part.id) || {
+        id: part.id,
+        name: part.name,
+        unit: part.unit,
+        required: 0,
+        stock: 0,
+        short: 0,
+      };
+      row.required = units(row.required + part.used);
+      totals.set(part.id, row);
+    }
+  }
+  return [...totals.values()].map((row) => {
+    const i = db.items.find((i) => i.id === row.id);
+    const stock = i ? available(i, site) : 0;
+    return { ...row, stock, short: Math.max(0, units(row.required - stock)) };
+  });
+}
+
+export function jobAction(db, a, user, role) {
+  if (
+    !["Manager", "Owner"].includes(role) ||
+    db.settings.manufacturing === false
+  )
+    throw Error("Manufacturing unavailable");
+  const jobs = db.jobs || [],
+    next = { ...db, rev: db.rev + 1 };
+  const validQty = (q) =>
+    Number.isFinite(q) &&
+    q > 0 &&
+    units(q) === q &&
+    Number.isSafeInteger(Math.round(q * 1000));
+  const check = (n) => {
+    if (!Number.isSafeInteger(n) || n < 0)
+      throw Error("Check production costs");
+    return n;
+  };
+  const note = String(a.note || "").trim();
+  openDate(db, a.date);
+  if (a.type === "plan") {
+    const product = db.items.find((i) => i.id === a.item);
+    if (
+      !product ||
+      !validQty(a.qty) ||
+      !warehouses(db).some((w) => w.id === a.site) ||
+      !Number.isFinite(a.waste) ||
+      a.waste < 0
+    )
+      throw Error("Check product, quantity, allowance and warehouse");
+    if (a.due) {
+      openDate({}, a.due);
+      if (a.due < a.date) throw Error("Due date precedes order");
+    }
+    const line = production(
+      {
+        ...blank("Production"),
+        waste: a.waste,
+        lines: [{ id: a.item, qty: a.qty }],
+      },
+      db.items,
+    ).lines[0];
+    if (
+      line.inputs.some((p) => !validQty(p.used)) ||
+      new Set(line.inputs.map((p) => p.id)).size !== line.inputs.length
+    )
+      throw Error("Check recipe quantities");
+    const job = {
+      id: uid(),
+      no: "WO-" + String(jobs.length + 1).padStart(5, "0"),
+      createdBy: user,
+      date: a.date,
+      last: a.date,
+      due: a.due,
+      site: a.site,
+      note,
+      item: product.id,
+      name: product.name,
+      unit: product.unit,
+      qty: a.qty,
+      waste: a.waste,
+      parts: line.inputs,
+      estimate: check(line.materialCost),
+      finished: 0,
+      rejected: 0,
+      materials: 0,
+      labour: 0,
+      overhead: 0,
+      wip: 0,
+      absorbed: 0,
+      status: "Planned",
+    };
+    next.jobs = [job, ...jobs];
+    return next;
+  }
+  const original = jobs.find((j) => j.id === a.id);
+  if (!original || a.date < original.last)
+    throw Error("Check job and posting date");
+  const job = { ...original, last: a.date },
+    items = db.items.map((i) => ({ ...i }));
+  const lines = [],
+    movements = [];
+  let value = 0,
+    kind = "";
+  function move(id, q, tags) {
+    const i = items.find((i) => i.id === id);
+    if (!i || i.service || !validQty(Math.abs(q)))
+      throw Error("Check stock item and quantity");
+    const line = {
+      id,
+      name: i.name,
+      unit: i.unit,
+      sku: i.sku,
+      qty: Math.abs(q),
+      rate: 0,
+      batch: tags?.batch || "",
+      serials: tags?.serials || "",
+      expiry: tags?.expiry || "",
+    };
+    track(i, job.site, q, line, a.date, "Production");
+    locate(i, job.site, q);
+    i.stock = units(i.stock + q);
+    if (!Number.isFinite(i.stock) || i.stock < 0)
+      throw Error("Insufficient stock: " + i.name);
+    movements.push({ id, q, code: line.serials || line.batch });
+    return { i, line };
+  }
+  function row(line, cost) {
+    check(cost);
+    lines.push({
+      ...line,
+      price: Math.round(cost / line.qty),
+      net: cost,
+      tax: 0,
+      part: 0,
+    });
+    value = check(value + cost);
+  }
+  if (job.status === "Planned" && a.type === "cancel") {
+    if (!note) throw Error("Enter cancellation reason");
+    job.status = "Cancelled";
+    job.reason = note;
+    job.cancelledBy = user;
+  } else if (job.status === "Planned" && a.type === "start") {
+    kind = "Material issue";
+    for (const part of job.parts) {
+      const used = a.tags?.[part.id]?.actual ?? part.used;
+      if (!validQty(used) || (used !== part.used && !note))
+        throw Error("Check usage and explain any difference from plan");
+      const { i, line } = move(part.id, -used, a.tags?.[part.id]);
+      row(line, Math.round(used * i.cost));
+    }
+    job.materials = value;
+    job.wip = value;
+    job.status = "In progress";
+  } else if (job.status === "In progress" && a.type === "cost") {
+    kind = "Production costs";
+    const labour = check(a.labour),
+      overhead = check(a.overhead);
+    if (!(labour + overhead) || !note) throw Error("Enter cost and reference");
+    for (const [name, amount] of [
+      ["Labour", labour],
+      ["Overhead", overhead],
+    ] as const)
+      if (amount) row({ name, qty: 1, unit: "job", rate: 0 }, amount);
+    job.labour = check(job.labour + labour);
+    job.overhead = check(job.overhead + overhead);
+    job.wip = check(job.wip + value);
+  } else if (job.status === "In progress" && a.type === "finish") {
+    const left = units(job.qty - job.finished);
+    if (!validQty(a.qty) || a.qty > left || !a.checked)
+      throw Error("Confirm quality and accepted quantity");
+    if (a.final && a.qty < left && !note) throw Error("Explain rejected units");
+    const final = a.final || a.qty === left;
+    kind = "Finished goods";
+    const { i, line } = move(job.item, a.qty, a.tags);
+    const cost = final ? job.wip : Math.round(job.wip * (a.qty / left));
+    row(line, cost);
+    i.cost = check(
+      Math.round((units(i.stock - a.qty) * i.cost + cost) / i.stock),
+    );
+    job.wip -= value;
+    job.absorbed += value;
+    job.finished = units(job.finished + a.qty);
+    if (final) {
+      job.status = "Completed";
+      job.rejected = units(job.qty - job.finished);
+    }
+  } else if (
+    job.status === "In progress" &&
+    a.type === "scrap" &&
+    role === "Owner"
+  ) {
+    if (!note) throw Error("Enter a write-off reason");
+    kind = "Production scrap";
+    job.rejected = units(job.qty - job.finished);
+    row(
+      { name: job.name, qty: job.rejected, unit: job.unit, rate: 0 },
+      job.wip,
+    );
+    job.wip = 0;
+    job.status = "Written off";
+  } else throw Error("Action unavailable for this job");
+  next.jobs = jobs.map((j) => (j === original ? job : j));
+  if (kind) {
+    const doc = {
+      ...blank(kind),
+      no: job.no + "-" + (1 + db.docs.filter((d) => d.jobId === job.id).length),
+      jobId: job.id,
+      jobName: job.name,
+      warehouseName: warehouses(db).find((w) => w.id === job.site)?.name,
+      operator: user,
+      site: job.site,
+      date: a.date,
+      settings: db.settings,
+      note,
+      lines,
+      movements,
+      allocations: [],
+      net: value,
+      total: value,
+      subtotal: value,
+      tax: 0,
+      cgst: 0,
+      sgst: 0,
+      igst: 0,
+      paid: 0,
+      change: 0,
+      time: Date.now(),
+    };
+    next.items = items;
+    next.docs = [doc, ...db.docs];
+  }
+  return next;
+}
+export function productMargins(db) {
+  const result = new Map<string, any>();
+  for (const i of db.items)
+    if (i.bom?.length || db.jobs?.some((j) => j.item === i.id))
+      result.set(i.id, { name: i.name, qty: 0, revenue: 0, cost: 0 });
+  for (const d of db.docs) {
+    const sign = d.kind === "Sale" ? 1 : d.kind === "Sales return" ? -1 : 0;
+    if (!sign) continue;
+    for (const l of d.lines) {
+      const row = result.get(l.id);
+      if (row) {
+        row.qty = units(row.qty + sign * l.qty);
+        row.revenue += sign * l.net;
+        row.cost += sign * Math.round((l.cost || 0) * l.qty);
+      }
+    }
+  }
+  return [...result.values()];
 }

@@ -357,3 +357,139 @@ test("converted pre-1.9 orders stay out of incoming stock", () => {
   assert.equal(reorderPlan(prior, "")[0].incoming, 0);
   assert.throws(() => buy(prior, { type: "approve", id: po.id }));
 });
+const { jobAction, materialPlan, productMargins } = require("./app/logic.cjs");
+const job = (db, op, role = "Manager") =>
+  jobAction(
+    db,
+    { id: db.jobs?.[0].id, date: "2026-04-07", ...op },
+    "Operator",
+    role,
+  );
+function factory() {
+  const b = record(company(), "Purchase", {
+    lines: [{ ...company().items[0], qty: 10, price: 10000 }],
+  });
+  b.items.push({
+    id: "f",
+    name: "Box",
+    unit: "pcs",
+    cost: 0,
+    stock: 0,
+    price: 40000,
+    rate: 18,
+    bom: [{ id: "x", qty: 2 }],
+  });
+  return b;
+}
+const plan = { type: "plan", site: "", item: "f", qty: 4, waste: 0 };
+test("material plan aggregates shortages and locks the recipe without reserving stock", () => {
+  const b = job(factory(), plan),
+    second = job(b, plan);
+  assert.equal(materialPlan(second, "")[0].short, 6);
+  second.items[1].bom[0].qty = 3;
+  const started = job(second, { type: "start" });
+  assert.equal(started.items[0].stock, 2);
+  assert.throws(
+    () => job(started, { type: "start", id: b.jobs[0].id }),
+    /Insufficient/,
+  );
+  assert.equal(started.items[0].stock, 2);
+  assert.throws(() => job(b, { type: "start", tags: { x: { actual: 9 } } }));
+  assert.equal(
+    job(b, { type: "start", tags: { x: { actual: 9 } }, note: "Extra trim" })
+      .jobs[0].materials,
+    90000,
+  );
+});
+test("WIP to partial and final output reconciles stock, accrual and realised margin", () => {
+  const b = job(job(factory(), plan), { type: "start" });
+  const costed = job(b, {
+    type: "cost",
+    labour: 12000,
+    overhead: 8000,
+    note: "Setup",
+  });
+  assert.equal(books(costed).rows.get("Work in progress").closing, 100000);
+  assert.equal(books(costed).rows.get("Accrued expenses").closing, -20000);
+  const partial = job(costed, { type: "finish", qty: 1, checked: true });
+  assert.equal(partial.jobs[0].wip, 75000);
+  assert.equal(partial.items[1].cost, 25000);
+  assert.throws(() => job(partial, { type: "finish", qty: 4, checked: true }));
+  assert.throws(() => job(partial, { type: "finish", qty: 3 }));
+  const complete = job(partial, { type: "finish", qty: 3, checked: true });
+  assert.equal(books(complete).rows.get("Work in progress").closing, 0);
+  assert.equal(books(complete).gap, 0);
+  assert.throws(() => job(complete, { type: "finish", qty: 1, checked: true }));
+  const sold = record(complete, "Sale", {
+    date: "2026-04-08",
+    lines: [{ ...complete.items[1], qty: 2 }],
+  });
+  const returned = record(sold, "Sales return", {
+    date: "2026-04-09",
+    lines: [{ ...complete.items[1], qty: 1 }],
+  });
+  assert.deepEqual(productMargins(returned)[0], {
+    name: "Box",
+    qty: 1,
+    revenue: 40000,
+    cost: 25000,
+  });
+  assert.equal(books(returned).profit, 15000);
+});
+test("production locks, access, rejection and write-off", () => {
+  const b = job(factory(), plan);
+  assert.throws(() => job(b, { type: "start" }, "Cashier"));
+  assert.throws(() =>
+    job({ ...b, finance: { lock: "2026-04-07" } }, { type: "start" }),
+  );
+  const started = job(b, { type: "start" });
+  const loss = { type: "scrap", note: "Damaged" };
+  assert.throws(() => job(started, loss));
+  assert.equal(
+    books(job(started, loss, "Owner")).rows.get("Production losses").closing,
+    80000,
+  );
+  const short = job(started, {
+    type: "finish",
+    qty: 2,
+    final: true,
+    note: "Rejected",
+    checked: true,
+  });
+  assert.equal(short.jobs[0].rejected, 2);
+  assert.equal(short.items[1].cost, 40000);
+});
+test("work orders respect tracked inputs and finished serials", () => {
+  const b = factory();
+  const opening = {
+    type: "track",
+    site: "",
+    date: "2026-04-05",
+    mode: "Batch",
+    item: "x",
+    qty: 10,
+    batch: "B-4",
+  };
+  const raw = distribute(b, opening);
+  const tagged = distribute(raw, {
+    ...opening,
+    item: "f",
+    qty: 0,
+    mode: "Serial",
+  });
+  const planned = job(tagged, { ...plan, qty: 2 });
+  assert.throws(() => job(planned, { type: "start" }));
+  const started = job(planned, {
+    type: "start",
+    tags: { x: { batch: "B-4" } },
+  });
+  assert.equal(lotQty(started.items[0], "", "B-4"), 6);
+  const finished = job(started, {
+    type: "finish",
+    qty: 2,
+    checked: true,
+    tags: { serials: "S-1,S-2" },
+  });
+  assert.equal(lotQty(finished.items[1], "", "S-1"), 1);
+  assert.equal(finished.docs[0].movements[0].code, "S-1, S-2");
+});

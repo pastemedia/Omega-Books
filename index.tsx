@@ -1,3 +1,5 @@
+import { Jobs } from "./jobs";
+import { jobAction } from "./model";
 import { Buying } from "./buying";
 import { buyingAction, orderStatus } from "./model";
 import { Rewards, Offers } from "./rewards";
@@ -363,6 +365,23 @@ function App() {
       else await open();
     });
   }, []);
+  async function applyJob(op) {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      const next = desk
+        ? await desk("jobs", db.rev, op)
+        : jobAction(db, op, username || "Demo", role);
+      if (!desk) localStorage.books = JSON.stringify(next);
+      D(next);
+      flash("Production updated");
+      return next;
+    } catch (e) {
+      flash(e);
+    } finally {
+      busy.current = false;
+    }
+  }
   async function applyBuying(op) {
     if (busy.current) return false;
     busy.current = true;
@@ -1177,6 +1196,7 @@ function App() {
     Restaurant: ["KOT"],
   };
   function create() {
+    if (page === "Manufacturing") return $("#planJob")?.click();
     if (page === "Accounts" && owner) return $("#newJournal")?.click();
     if (page === "Restaurant") start("Sale", "Takeaway");
     else if (page === "Inventory") editItem();
@@ -1240,28 +1260,30 @@ function App() {
             <b>{d.no}</b>
             <small>{d.kind}</small>
           </>,
-          d.person?.name || "Walk-in",
+          d.operator || d.person?.name || "Walk-in",
           time(d.date),
           <em className={outstanding(d) > 0 ? "due" : ""}>
-            {d.kind === "Purchase order"
-              ? orderStatus(db, d).status
-              : d.kind === "Goods receipt"
-                ? "Received"
-                : [
-                      "Quotation",
-                      "Delivery challan",
-                      "KOT",
-                      "Proforma",
-                      "Purchase order",
-                      "Production",
-                      "Adjustment",
-                    ].includes(d.kind)
-                  ? "Issued"
-                  : outstanding(d) > 0
-                    ? outstanding(d) < d.total
-                      ? "Partial"
-                      : "Unpaid"
-                    : "Paid"}
+            {d.jobId
+              ? "Posted"
+              : d.kind === "Purchase order"
+                ? orderStatus(db, d).status
+                : d.kind === "Goods receipt"
+                  ? "Received"
+                  : [
+                        "Quotation",
+                        "Delivery challan",
+                        "KOT",
+                        "Proforma",
+                        "Purchase order",
+                        "Production",
+                        "Adjustment",
+                      ].includes(d.kind)
+                    ? "Issued"
+                    : outstanding(d) > 0
+                      ? outstanding(d) < d.total
+                        ? "Partial"
+                        : "Unpaid"
+                      : "Paid"}
           </em>,
           <b>{M(d.total)}</b>,
         ])}
@@ -3178,7 +3200,7 @@ function App() {
               <button title="Keyboard shortcuts" onClick={keys.F1[1]}>
                 <I.Keyboard />
               </button>
-              {!(page === "Accounts" && owner) && (
+              {page !== "Manufacturing" && !(page === "Accounts" && owner) && (
                 <button className="primary" onClick={create}>
                   <I.Plus />
                   {page === "Inventory"
@@ -3204,7 +3226,19 @@ function App() {
                   })}
                 </span>
               </div>
-              {page === "Procurement" ? (
+              {page === "Manufacturing" ? (
+                <Jobs
+                  db={db}
+                  apply={applyJob}
+                  preview={preview}
+                  owner={owner}
+                  Table={Table}
+                  Form={Form}
+                  csv={csv}
+                  quick={() => start("Production")}
+                  inventory={() => go("Inventory")}
+                />
+              ) : page === "Procurement" ? (
                 <Buying
                   db={db}
                   owner={owner}

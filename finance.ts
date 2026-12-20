@@ -10,6 +10,7 @@ const builtins = {
     "Receivables",
     "Supplier advances",
     "Inventory",
+    "Work in progress",
     "Fixed assets",
     ...taxKeys.map((k) => "Input " + k.toUpperCase()),
   ],
@@ -29,6 +30,7 @@ const builtins = {
     "Purchased services",
     "Operating expenses",
     "Inventory variance",
+    "Production losses",
     "Depreciation",
     "Bank charges",
     "Rent",
@@ -177,7 +179,19 @@ export function voucher(d) {
     if (d.reward?.gift) put("Gift vouchers", dir * d.reward.gift);
     put(d.secondary || "UPI", dir * split);
   }
-  if (d.kind === "Goods receipt") {
+  if (d.kind === "Material issue") {
+    put("Work in progress", d.total);
+    put("Inventory", -d.total);
+  } else if (d.kind === "Production costs") {
+    put("Work in progress", d.total);
+    put("Accrued expenses", -d.total);
+  } else if (d.kind === "Finished goods") {
+    put("Inventory", d.total);
+    put("Work in progress", -d.total);
+  } else if (d.kind === "Production scrap") {
+    put("Production losses", d.total);
+    put("Work in progress", -d.total);
+  } else if (d.kind === "Goods receipt") {
     const services = total(d.lines, (l) => (l.service ? l.net : 0));
     put("Inventory", d.net - services);
     put("Purchased services", services);

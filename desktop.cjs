@@ -186,6 +186,50 @@ const { _electron } = require("playwright-core"),
     );
     const reopened = await call("open", "Acme", "Owner", "secret77");
     assert.equal(reopened.data.held[0].lines[0].qty, 2);
+    const enabled = {
+      ...reopened.data,
+      rev: reopened.data.rev + 1,
+      settings: { ...reopened.data.settings, manufacturing: true },
+    };
+    await call("save", enabled, "Settings");
+    const day = blank().date;
+    const planOp = {
+      type: "plan",
+      date: day,
+      item: finished.id,
+      site: "",
+      qty: 1,
+      waste: 0,
+    };
+    await call("open", "Acme", "Clerk", "testing77");
+    await assert.rejects(call("jobs", enabled.rev, planOp));
+    await call("open", "Acme", "Owner", "secret77");
+    const planned = await call("jobs", enabled.rev, planOp);
+    const jobId = planned.jobs[0].id;
+    const begin = { type: "start", date: day, id: jobId };
+    const started = await call("jobs", planned.rev, begin);
+    await assert.rejects(call("jobs", planned.rev, begin));
+    const costed = await call("jobs", started.rev, {
+      type: "cost",
+      date: day,
+      id: jobId,
+      labour: 250,
+      overhead: 50,
+      note: "Setup",
+    });
+    assert.equal(
+      (await call("open", "Acme", "Owner", "secret77")).data.jobs[0].wip,
+      800,
+    );
+    const completed = await call("jobs", costed.rev, {
+      type: "finish",
+      date: day,
+      id: jobId,
+      qty: 1,
+      checked: true,
+    });
+    assert.equal(completed.jobs[0].absorbed, 800);
+    assert.equal(completed.items[1].cost, 600);
     const original = fs.readFileSync(file, "utf8");
     fs.writeFileSync(
       file,

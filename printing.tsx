@@ -537,13 +537,15 @@ function Invoice({ d, balance }) {
       <div className="recipient">
         <div>
           <small>
-            {k
-              ? "Order"
-              : d.kind.startsWith("Purchase") || d.kind === "Goods receipt"
-                ? "Supplier"
-                : "Party"}
+            {d.jobId
+              ? "Production · " + d.warehouseName
+              : k
+                ? "Order"
+                : d.kind.startsWith("Purchase") || d.kind === "Goods receipt"
+                  ? "Supplier"
+                  : "Party"}
           </small>
-          <b>{d.person?.name || "Walk-in"}</b> {d.person?.address}{" "}
+          <b>{d.jobName || d.person?.name || "Walk-in"}</b> {d.person?.address}{" "}
           {d.person?.gst}
         </div>
         <b>
@@ -710,6 +712,7 @@ function Invoice({ d, balance }) {
                 {M(d.total - sum(d.allocations || [], (a) => a.amount))}
               </p>
             )}
+          {d.jobId && <p>Operator · {d.operator}</p>}
           {d.kind === "Production" &&
             d.lines
               .flatMap((l) => l.inputs || [])
@@ -763,7 +766,9 @@ function Invoice({ d, balance }) {
         </p>
       )}
       {d.note && <p>{d.note}</p>}
-      {!k && p.terms && s.terms && <div className="footerBill">{s.terms}</div>}
+      {!d.jobId && !k && p.terms && s.terms && (
+        <div className="footerBill">{s.terms}</div>
+      )}
     </div>
   );
 }
