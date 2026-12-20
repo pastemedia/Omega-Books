@@ -17,6 +17,8 @@ import {
   calculate,
   post,
   fresh,
+  balances,
+  payable,
 } from "./model";
 const desk = (window as any).desk,
   $ = (s: string) => document.querySelector<HTMLElement>(s);
@@ -341,6 +343,8 @@ function App() {
     docs = db?.docs || [],
     parties = db?.parties || [],
     owner = role === "Owner";
+  const due = React.useMemo(() => balances(docs), [docs]);
+  const outstanding = (d) => due.get(d.id) ?? d.total - d.paid;
   const visiblePage = (p) =>
     !(
       (p === "Manufacturing" && s.manufacturing === false) ||
@@ -774,7 +778,7 @@ function App() {
           </>,
           d.person?.name || "Walk-in",
           time(d.date),
-          <em className={d.total > d.paid ? "due" : ""}>
+          <em className={outstanding(d) > 0 ? "due" : ""}>
             {[
               "Quotation",
               "Delivery challan",
@@ -785,8 +789,8 @@ function App() {
               "Adjustment",
             ].includes(d.kind)
               ? "Issued"
-              : d.total > d.paid
-                ? d.paid
+              : outstanding(d) > 0
+                ? outstanding(d) < d.total
                   ? "Partial"
                   : "Unpaid"
                 : "Paid"}
@@ -1233,9 +1237,66 @@ function App() {
   }
   const party = [["", "Walk-in"], ...parties.map((i) => [i.id, i.name])];
   function checkout() {
+    const remittance = ["Receipt", "Supplier payment"].includes(x.kind);
+    const eligible = remittance ? payable(docs, due, x) : [];
+    const openTotal = sum(eligible, (d) => outstanding(d));
+    const applied =
+      x.target === "advance" ? 0 : Math.min(paise(x.amount), openTotal);
     return (
       <div className="checkout">
-        <div>{catalogue()}</div>
+        <div>
+          {remittance ? (
+            <article>
+              <h3>
+                {x.kind === "Receipt"
+                  ? "Open sales invoices"
+                  : "Open purchase bills"}
+              </h3>
+              <p>
+                {x.party
+                  ? "Select an invoice to fill the amount, or enter a payment to settle the oldest balances first."
+                  : "Select a party with F3."}
+              </p>
+              <Table
+                heads={["Invoice", "Date", "Total", "Outstanding"]}
+                rows={eligible.map((d) => [
+                  d.no,
+                  d.date,
+                  M(d.total),
+                  M(outstanding(d)),
+                ])}
+                click={(j) =>
+                  X({
+                    ...x,
+                    target: eligible[j].id,
+                    amount: outstanding(eligible[j]) / 100,
+                  })
+                }
+              />
+              {x.party && (
+                <p>
+                  Open {M(openTotal)} · Applying {M(applied)} · On account{" "}
+                  {M(paise(x.amount) - applied)}
+                </p>
+              )}
+            </article>
+          ) : x.kind === "Expense" ? (
+            <article>
+              <h3>Expense</h3>
+              <p>Enter a category, amount and payment details.</p>
+              <Form
+                v={x}
+                set={X}
+                fields={[
+                  ["expenseCategory", "Category"],
+                  ["note", "Description"],
+                ]}
+              />
+            </article>
+          ) : (
+            catalogue()
+          )}
+        </div>
         <article>
           <div className="row">
             <select value={x.kind} onChange={(e) => start(e.target.value)}>
@@ -1252,13 +1313,23 @@ function App() {
           </div>
           <Form
             v={x}
-            set={X}
+            set={(n) =>
+              X({
+                ...n,
+                target:
+                  n.party !== x.party || n.date !== x.date ? "" : x.target,
+              })
+            }
             fields={[
               ["party", "Party · F3", party, { id: "party" }],
               ["date", "Date", "date"],
-              ["table", "Table / reference"],
+              ...(!cash.includes(x.kind)
+                ? [
+                    ["table", "Table / reference"],
+                    ["inter", "Interstate", "checkbox"],
+                  ]
+                : []),
               ["note", "Notes"],
-              ["inter", "Interstate", "checkbox"],
               ...(x.kind === "Production"
                 ? [["waste", "Wastage %", "number"]]
                 : x.kind === "Adjustment"
@@ -1267,7 +1338,36 @@ function App() {
             ]}
           />
           {cash.includes(x.kind) ? (
-            <Form v={x} set={X} fields={[["amount", "Amount ₹", "number"]]} />
+            <Form
+              v={x}
+              set={(n) => {
+                const match = eligible.find((d) => d.id === n.target);
+                X(
+                  match && x.target !== n.target
+                    ? { ...n, amount: outstanding(match) / 100 }
+                    : n,
+                );
+              }}
+              fields={[
+                ...(remittance
+                  ? [
+                      [
+                        "target",
+                        "Apply payment",
+                        [
+                          ["", "Oldest first"],
+                          ["advance", "On account"],
+                          ...eligible.map((d) => [
+                            d.id,
+                            d.no + " · " + M(outstanding(d)),
+                          ]),
+                        ],
+                      ],
+                    ]
+                  : []),
+                ["amount", "Amount ₹", "number"],
+              ]}
+            />
           ) : (
             <>
               {x.lines.map((l, j) => (
@@ -1372,7 +1472,9 @@ function App() {
                   "SGST",
                   "IGST",
                   "Total",
-                  "Paid",
+                  "Paid at issue",
+                  "Current due",
+                  "Applied to",
                   "Method",
                 ],
                 ...a.map((d) => [
@@ -1387,6 +1489,10 @@ function App() {
                   d.igst / 100,
                   d.total / 100,
                   d.paid / 100,
+                  due.has(d.id) ? outstanding(d) / 100 : "",
+                  d.allocations
+                    ?.map((p) => p.no + " " + p.amount / 100)
+                    .join(", "),
                   d.method,
                 ]),
               ])
@@ -1804,12 +1910,18 @@ function App() {
             v={x}
             set={X}
             fields={[
-              ["method", "Payment method", methods],
+              [
+                "method",
+                "Payment method",
+                cash.includes(x.kind)
+                  ? methods.filter((m) => m !== "Credit")
+                  : methods,
+              ],
               [
                 "paid",
                 "Tendered ₹ (blank = full)",
                 "number",
-                { disabled: x.method === "Credit" },
+                { disabled: x.method === "Credit" || cash.includes(x.kind) },
               ],
               ["second", "Of which via UPI ₹", "number"],
             ]}
@@ -1843,6 +1955,60 @@ function App() {
               ]}
             />
             <div className="tabs">
+              {due.has(v.id) && outstanding(v) > 0 && role !== "Cashier" && (
+                <button
+                  onClick={() => {
+                    if (
+                      (x.lines.length || x.amount) &&
+                      !confirm("Replace current draft?")
+                    )
+                      return;
+                    X({
+                      ...blank(
+                        v.kind === "Sale" ? "Receipt" : "Supplier payment",
+                      ),
+                      party: v.party,
+                      target: v.id,
+                      amount: outstanding(v) / 100,
+                      date: v.date > date() ? v.date : date(),
+                    });
+                    go(pos);
+                  }}
+                >
+                  Settle {M(outstanding(v))}
+                </button>
+              )}
+              {[
+                "Proforma",
+                "Quotation",
+                "Delivery challan",
+                "Purchase order",
+              ].includes(v.kind) &&
+                role !== "Cashier" && (
+                  <button
+                    onClick={() => {
+                      if (
+                        (x.lines.length || x.amount) &&
+                        !confirm("Replace current draft?")
+                      )
+                        return;
+                      X({
+                        ...blank(
+                          v.kind === "Purchase order" ? "Purchase" : "Sale",
+                        ),
+                        lines: v.lines,
+                        party: v.party,
+                        inter: v.inter,
+                        discount: v.discount,
+                        note: "From " + v.no,
+                      });
+                      go(pos);
+                    }}
+                  >
+                    Convert to{" "}
+                    {v.kind === "Purchase order" ? "purchase" : "sale"}
+                  </button>
+                )}
               <button onClick={() => keys["Ctrl+d"][1]()}>Duplicate</button>
               <button onClick={() => printing(true)}>PDF</button>
               <button className="primary" onClick={() => printing()}>
@@ -1850,7 +2016,7 @@ function App() {
               </button>
             </div>
           </section>
-          <Invoice d={v} />
+          <Invoice d={v} balance={outstanding(v)} />
         </>
       );
     return (
@@ -2231,7 +2397,7 @@ function App() {
     </div>
   );
 }
-function Invoice({ d }) {
+function Invoice({ d, balance }) {
   let s = d.settings,
     k = d.template === "Kitchen ticket",
     roll = d.paper.includes("mm"),
@@ -2318,11 +2484,36 @@ function Invoice({ d }) {
             </p>
           )}
           <h3>Total {M(d.total)}</h3>
-          {d.method} {M(d.paid)}{" "}
-          {d.second > 0 && "incl. UPI " + M(paise(d.second))} · Due{" "}
-          {M(d.total - d.paid)} · Change {M(d.change)}
+          {[
+            "Sale",
+            "Purchase",
+            "Sales return",
+            "Purchase return",
+            ...cash,
+          ].includes(d.kind) && (
+            <>
+              {d.method} {M(d.paid)}{" "}
+              {d.second > 0 && "incl. UPI " + M(paise(d.second))}{" "}
+              {balance !== d.total - d.paid &&
+                " · Later payments " + M(d.total - d.paid - balance)}{" "}
+              · Due {M(balance)} {d.change > 0 && " · Change " + M(d.change)}
+            </>
+          )}
+          {d.allocations?.map((a) => (
+            <p key={a.id}>
+              {a.no} · {M(a.amount)}
+            </p>
+          ))}
+          {["Receipt", "Supplier payment"].includes(d.kind) &&
+            sum(d.allocations || [], (a) => a.amount) < d.total && (
+              <p>
+                On account{" "}
+                {M(d.total - sum(d.allocations || [], (a) => a.amount))}
+              </p>
+            )}
+          {d.expenseCategory && <p>{d.expenseCategory}</p>}
           <p>{s.bank}</p>
-          {s.upi && (
+          {s.upi && d.kind === "Sale" && balance > 0 && (
             <QRCodeSVG
               size={94}
               value={
@@ -2331,7 +2522,7 @@ function Invoice({ d }) {
                 "&pn=" +
                 encodeURIComponent(s.name) +
                 "&cu=INR&am=" +
-                ((d.total - d.paid || d.total) / 100).toFixed(2)
+                (balance / 100).toFixed(2)
               }
             />
           )}

@@ -86,3 +86,65 @@ test("installer path supports Unicode, rejects nesting and unavailable drives", 
     assert.throws(() => storage(root));
   }
 });
+const { balances } = require("./app/logic.cjs");
+function creditBooks() {
+  let b = {
+    ...db,
+    parties: [
+      { id: "A", name: "Customer" },
+      { id: "B", name: "Other" },
+    ],
+  };
+  for (const kind of ["Sale", "Sale", "Purchase"])
+    b = post(b, {
+      ...blank(kind),
+      lines: x.lines,
+      method: "Credit",
+      party: "A",
+    });
+  return b;
+}
+test("partial receipt spans invoices oldest first without editing the issued documents", () => {
+  const b = creditBooks(),
+    [purchase, second, first] = b.docs;
+  const next = post(b, { ...blank("Receipt"), amount: 150, party: "A" });
+  const due = balances(next.docs);
+  assert.equal(due.get(first.id), 0);
+  assert.equal(due.get(second.id), 8600);
+  assert.equal(due.get(purchase.id), 11800);
+  assert.equal(first.paid, 0);
+  assert.deepEqual(
+    next.docs[0].allocations.map((a) => a.amount),
+    [11800, 3200],
+  );
+});
+test("explicit targets reject cross-party, wrong kind, overpayment and backdating", () => {
+  const b = creditBooks(),
+    [purchase, second] = b.docs,
+    payment = {
+      ...blank("Receipt"),
+      party: "A",
+      amount: 50,
+      target: second.id,
+    };
+  for (const change of [
+    { party: "B" },
+    { target: purchase.id },
+    { amount: 119 },
+    { date: "2000-01-01" },
+    { method: "Credit" },
+  ])
+    assert.throws(() => post(b, { ...payment, ...change }));
+  assert.equal(balances(post(b, payment).docs).get(second.id), 6800);
+});
+test("supplier settlement and unallocated payment", () => {
+  const b = creditBooks(),
+    [purchase] = b.docs;
+  const n = post(b, { ...blank("Supplier payment"), party: "A", amount: 118 });
+  assert.equal(balances(n.docs).get(purchase.id), 0);
+  assert.deepEqual(
+    post(b, { ...blank("Receipt"), party: "A", amount: 25, target: "advance" })
+      .docs[0].allocations,
+    [],
+  );
+});

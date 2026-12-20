@@ -81,6 +81,47 @@ export function calculate(x: any, s: any) {
     igst: x.inter ? tax : 0,
   };
 }
+export function balances(docs: any[]) {
+  const due = new Map<string, number>();
+  for (const d of docs)
+    if (["Sale", "Purchase"].includes(d.kind)) due.set(d.id, d.total - d.paid);
+  for (const d of docs)
+    for (const part of d.allocations || [])
+      if (due.has(part.id)) due.set(part.id, due.get(part.id)! - part.amount);
+  return due;
+}
+export function payable(docs: any[], due: Map<string, number>, x: any) {
+  const kind = x.kind === "Receipt" ? "Sale" : "Purchase";
+  return docs
+    .filter(
+      (d) =>
+        d.kind === kind &&
+        d.party === x.party &&
+        d.date <= x.date &&
+        (due.get(d.id) || 0) > 0,
+    )
+    .reverse()
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+function allocate(docs, x, total) {
+  const result: any[] = [];
+  if (
+    !["Receipt", "Supplier payment"].includes(x.kind) ||
+    x.target === "advance"
+  )
+    return result;
+  const due = balances(docs);
+  for (const d of payable(docs, due, x)) {
+    if (x.target && x.target !== d.id) continue;
+    const amount = Math.min(total, due.get(d.id)!);
+    result.push({ id: d.id, no: d.no, amount });
+    total -= amount;
+    if (!total) break;
+  }
+  if (total && x.target)
+    throw Error("Check the party, invoice date and open balance");
+  return result;
+}
 export function post(db: any, x: any) {
   const t = calculate(x, db.settings),
     k = x.kind,
@@ -125,6 +166,14 @@ export function post(db: any, x: any) {
     if (balance + t.total - paid > paise(person.limit))
       throw Error("Credit limit exceeded");
   }
+  if (
+    cash.includes(k) &&
+    (x.method === "Credit" || paid !== t.total || x.lines.length)
+  )
+    throw Error("Record the actual payment amount in full");
+  if (x.method === "UPI" && +x.second)
+    throw Error("Choose a different primary method for split payments");
+  const allocations = allocate(db.docs, x, t.total);
   const movements: any[] = [];
   function move(id, q) {
     const i = items.find((v) => v.id === id);
@@ -186,6 +235,7 @@ export function post(db: any, x: any) {
     person,
     settings: db.settings,
     movements,
+    allocations,
     paid: Math.min(paid, t.total),
     change: Math.max(0, paid - t.total),
     time: Date.now(),

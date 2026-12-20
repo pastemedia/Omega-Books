@@ -224,6 +224,9 @@ else
               "sgst",
               "igst",
               "movements",
+              "allocations",
+              "lines",
+              "paid",
               "person",
               "settings",
             ].some((k) => !same(checked.docs[0][k], doc[k]))

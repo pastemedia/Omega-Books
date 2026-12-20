@@ -32,6 +32,14 @@ const { chromium } = require("playwright-core");
       await p.pdf({ path: "/tmp/" + name + ".pdf", preferCSSPageSize: true });
     }
     await p.keyboard.press("Escape");
+    await p.click('aside button:has-text("Sales")');
+    await p.locator('tr:has-text("Unpaid")').first().click();
+    await p.click('button:has-text("Settle")');
+    await p.waitForSelector('h3:has-text("Open sales invoices")');
+    await p.screenshot({ path: "/tmp/settlement.png" });
+    await p.keyboard.press("F9");
+    await p.waitForSelector('.invoice:has-text("RC-")');
+    await p.keyboard.press("Escape");
     for (let name of [
       "Inventory",
       "Parties",
