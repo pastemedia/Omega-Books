@@ -17,6 +17,7 @@ const builtins = {
     "Payables",
     "Customer advances",
     "Gift vouchers",
+    "Goods received not invoiced",
     "Loans",
     "Accrued expenses",
     ...taxKeys.map((k) => "Output " + k.toUpperCase()),
@@ -176,7 +177,12 @@ export function voucher(d) {
     if (d.reward?.gift) put("Gift vouchers", dir * d.reward.gift);
     put(d.secondary || "UPI", dir * split);
   }
-  if (d.kind === "Gift issue") {
+  if (d.kind === "Goods receipt") {
+    const services = total(d.lines, (l) => (l.service ? l.net : 0));
+    put("Inventory", d.net - services);
+    put("Purchased services", services);
+    put("Goods received not invoiced", -d.net);
+  } else if (d.kind === "Gift issue") {
     money(1);
     put("Gift vouchers", -d.total);
   } else if (sale || purchase) {
@@ -197,6 +203,8 @@ export function voucher(d) {
       );
       put("Cost of goods sold", sign * cost);
       put("Inventory", -sign * cost);
+    } else if (d.receiptId) {
+      put("Goods received not invoiced", d.net);
     } else {
       const services = total(d.lines, (l) => (l.service ? l.net : 0));
       put("Inventory", sign * (d.net - services));

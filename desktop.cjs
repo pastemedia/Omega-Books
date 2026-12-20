@@ -337,6 +337,43 @@ const { _electron } = require("playwright-core"),
         .gift,
       10000,
     );
+    const supplier = {
+      ...redeemed,
+      rev: redeemed.rev + 1,
+      parties: [...redeemed.parties, { id: "seller", name: "Supplier" }],
+    };
+    await call("save", supplier, "Party");
+    const po = post(supplier, {
+      ...blank("Purchase order"),
+      party: "seller",
+      lines: [{ ...supplier.items[0], price: 10000, qty: 3 }],
+    });
+    po.rev++;
+    await call("save", po, "Purchase order");
+    const authorize = { type: "approve", id: po.docs[0].id };
+    await call("open", "Acme", "Clerk", "testing77");
+    await assert.rejects(call("buying", po.rev, authorize));
+    await call("open", "Acme", "Owner", "secret77");
+    const approved = await call("buying", po.rev, authorize);
+    const receive = {
+      type: "receive",
+      id: authorize.id,
+      rows: [{ qty: 2, batch: "PO1" }],
+      date: blank().date,
+    };
+    const receipt = await call("buying", approved.rev, receive);
+    await assert.rejects(call("buying", approved.rev, receive));
+    const billed = await call("buying", receipt.rev, {
+      type: "bill",
+      id: receipt.docs[0].id,
+      ref: "Vendor1",
+      date: blank().date,
+    });
+    assert.equal(billed.items[0].stock, po.items[0].stock + 2);
+    assert.equal(
+      (await call("open", "Acme", "Owner", "secret77")).data.docs[0].receiptId,
+      receipt.docs[0].id,
+    );
     console.log("Desktop OK", folder);
   } finally {
     await app.close();

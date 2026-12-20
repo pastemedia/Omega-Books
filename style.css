@@ -872,3 +872,6 @@ output {
 .offers{margin:10px 0;padding:11px;border-radius:12px;background:color-mix(in srgb,var(--accent) 7%,transparent)}
 .offers summary{cursor:pointer;color:var(--accent);font-weight:600}
 .offers .form{margin-top:12px}
+.procurement .receiptLine{display:grid;grid-template-columns:1fr 2fr;gap:16px;align-items:center;margin:10px 0}
+.procurement .tabs{margin-bottom:16px}
+.procurement select{max-width:100%}

@@ -2,6 +2,7 @@ const {
   post,
   shiftAction,
   rewardAction,
+  buyingAction,
   guardShift,
   distribute,
   types,
@@ -238,6 +239,20 @@ else
         if (screenWindow) screenWindow.webContents.send("bill", b);
         return !!screenWindow;
       }
+      if (m === "buying") {
+        const old = get();
+        if (old.rev !== a) throw Error("Reopen company to refresh orders");
+        const data = buyingAction(old, b, user, role);
+        daily();
+        transaction(() => {
+          db.prepare("update books set data=? where id=?").run(
+            JSON.stringify(data),
+            id,
+          );
+          log("Procurement · " + b.type + " · " + (b.id || b.item));
+        });
+        return data;
+      }
       if (m === "rewards") {
         if (role === "Cashier") throw Error("Manager or owner required");
         const old = get();
@@ -336,6 +351,8 @@ else
         )
           throw Error("Owner only");
         const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+        if (!same(old.buying, a.buying))
+          throw Error("Use procurement controls");
         if (!same(a.rewards, old.rewards)) throw Error("Use rewards controls");
         if (!same(a.shifts, old.shifts)) throw Error("Use drawer controls");
         guardShift(old, user, b);

@@ -24,6 +24,7 @@ __export(model_exports, {
   balances: () => balances,
   blank: () => blank,
   books: () => books,
+  buyingAction: () => buyingAction,
   calculate: () => calculate,
   cash: () => cash,
   chart: () => chart,
@@ -43,6 +44,7 @@ __export(model_exports, {
   money: () => money,
   openDate: () => openDate,
   orderAction: () => orderAction,
+  orderStatus: () => orderStatus,
   paise: () => paise,
   payable: () => payable,
   post: () => post,
@@ -52,6 +54,7 @@ __export(model_exports, {
   production: () => production,
   quote: () => quote,
   reconcile: () => reconcile,
+  reorderPlan: () => reorderPlan,
   reprice: () => reprice,
   rewardAction: () => rewardAction,
   rewardBalance: () => rewardBalance,
@@ -60,6 +63,7 @@ __export(model_exports, {
   splitOrder: () => splitOrder,
   stockHistory: () => stockHistory,
   sum: () => sum,
+  supplierPrices: () => supplierPrices,
   taxKeys: () => taxKeys,
   tenderTotals: () => tenderTotals,
   tier: () => tier,
@@ -93,6 +97,7 @@ var builtins = {
     "Payables",
     "Customer advances",
     "Gift vouchers",
+    "Goods received not invoiced",
     "Loans",
     "Accrued expenses",
     ...taxKeys.map((k) => "Output " + k.toUpperCase())
@@ -218,7 +223,12 @@ function voucher(d) {
     if (d.reward?.gift) put("Gift vouchers", dir * d.reward.gift);
     put(d.secondary || "UPI", dir * split);
   }
-  if (d.kind === "Gift issue") {
+  if (d.kind === "Goods receipt") {
+    const services = total(d.lines, (l) => l.service ? l.net : 0);
+    put("Inventory", d.net - services);
+    put("Purchased services", services);
+    put("Goods received not invoiced", -d.net);
+  } else if (d.kind === "Gift issue") {
     money2(1);
     put("Gift vouchers", -d.total);
   } else if (sale || purchase) {
@@ -240,6 +250,8 @@ function voucher(d) {
       );
       put("Cost of goods sold", sign * cost);
       put("Inventory", -sign * cost);
+    } else if (d.receiptId) {
+      put("Goods received not invoiced", d.net);
     } else {
       const services = total(d.lines, (l) => l.service ? l.net : 0);
       put("Inventory", sign * (d.net - services));
@@ -651,6 +663,13 @@ function post(db, x) {
     throw Error("Unknown warehouse");
   x = production(x, db.items);
   const t = quote(db, x), k = x.kind, items = db.items.map((i) => ({ ...i })), person = db.parties.find((p) => p.id === x.party);
+  if (x.receiptId || x.purchaseOrderId)
+    throw Error("Use procurement for linked receipts");
+  if (k === "Purchase order" && !person) throw Error("Choose a supplier");
+  if (k === "Purchase" && x.vendorRef?.trim() && db.docs.some(
+    (d) => d.kind === k && d.receiptId && d.party === x.party && d.vendorRef?.trim().toLowerCase() === x.vendorRef.trim().toLowerCase()
+  ))
+    throw Error("Supplier reference already billed");
   if (db.docs.some((d) => d.id === x.id)) throw Error("Already posted");
   if (cash.includes(k) ? !t.total : !t.lines.length)
     throw Error("Enter an amount or add items");
@@ -746,6 +765,7 @@ function post(db, x) {
   const doc = {
     ...x,
     ...t,
+    ...k === "Purchase order" ? { approvalRequired: true } : {},
     reward: t.reward,
     no,
     person,
@@ -1642,6 +1662,208 @@ function quote(db, x) {
     }
   };
 }
+function orderStatus(db, order) {
+  const events = (db.buying?.events || []).filter((e) => e.order === order.id);
+  const receipts = db.docs.filter(
+    (d) => d.kind === "Goods receipt" && d.purchaseOrderId === order.id
+  );
+  const remaining = order.lines.map(
+    (l, j) => units(
+      l.qty - sum(
+        receipts.flatMap((d) => d.lines).filter((r) => r.orderLine === j),
+        (r) => r.qty
+      )
+    )
+  );
+  const legacy = !order.approvalRequired && !events.length && db.docs.find(
+    (d) => d.kind === "Purchase" && d.party === order.party && d.note?.trim() === "From " + order.no
+  );
+  if (legacy)
+    return {
+      events,
+      receipts,
+      remaining: remaining.map(() => 0),
+      status: "Previously converted",
+      legacy
+    };
+  const status = remaining.every((q) => !q) ? "Received" : events[0]?.type === "close" ? "Closed" : events[0]?.type === "reject" ? "Rejected" : receipts.length ? "Partial" : events.length ? "Approved" : "Pending";
+  return { events, receipts, remaining, status };
+}
+function supplierPrices(db, item) {
+  const prices = /* @__PURE__ */ new Map();
+  for (const d of db.docs) {
+    if (d.kind !== "Purchase" || !d.party) continue;
+    const rows = d.lines.filter((l) => l.id === item);
+    if (!rows.length || prices.get(d.party)?.date >= d.date) continue;
+    prices.set(d.party, {
+      party: d.party,
+      date: d.date,
+      source: d.no,
+      price: Math.round(sum(rows, (l) => l.net) / sum(rows, (l) => l.qty))
+    });
+  }
+  for (const o of db.buying?.offers || []) {
+    if (o.item === item && (!o.expiry || o.expiry >= date()))
+      prices.set(o.party, { ...o, source: "Quote" });
+  }
+  return [...prices.values()].sort((a, b) => a.price - b.price);
+}
+function reorderPlan(db, site) {
+  const pending = /* @__PURE__ */ new Map();
+  for (const d of db.docs.filter(
+    (d2) => d2.kind === "Purchase order" && (d2.site || "") === site
+  )) {
+    const { status, remaining } = orderStatus(db, d);
+    if (!["Pending", "Approved", "Partial"].includes(status)) continue;
+    d.lines.forEach(
+      (l, j) => pending.set(l.id, units((pending.get(l.id) || 0) + remaining[j]))
+    );
+  }
+  return db.items.filter((i) => !i.service).map((i) => {
+    const stock = available(i, site), level = i.reorder ?? 5, incoming = pending.get(i.id) || 0;
+    const qty = units(Math.max(1, level * 2) - stock - incoming);
+    return {
+      i,
+      stock,
+      level,
+      incoming,
+      qty,
+      offer: stock + incoming <= level ? supplierPrices(db, i.id)[0] : null
+    };
+  }).filter((r) => r.stock + r.incoming <= r.level && r.qty > 0);
+}
+function buyingAction(db, a, user, role) {
+  if (!["Owner", "Manager"].includes(role))
+    throw Error("Manager or owner required");
+  const { events = [], offers = [] } = db.buying || {};
+  const next = { ...db, rev: db.rev + 1 };
+  if (a.type === "quote") {
+    if (!db.items.some((i) => i.id === a.item) || !db.parties.some((p) => p.id === a.party) || !Number.isSafeInteger(a.price) || a.price <= 0)
+      throw Error("Select a supplier and enter a positive price");
+    if (a.expiry) {
+      openDate({}, a.expiry);
+      if (a.expiry < date()) throw Error("Quote already expired");
+    }
+    next.buying = {
+      events,
+      offers: [
+        {
+          item: a.item,
+          party: a.party,
+          price: a.price,
+          expiry: a.expiry,
+          date: date()
+        },
+        ...offers.filter((o) => o.party !== a.party || o.item !== a.item)
+      ]
+    };
+    return next;
+  }
+  const source = db.docs.find((d) => d.id === a.id);
+  if (a.type === "bill") {
+    guardShift(db, user, "Purchase");
+    openDate(db, a.date);
+    const ref = String(a.ref || "").trim();
+    if (!ref || source?.kind !== "Goods receipt" || a.date < source.date)
+      throw Error("Check receipt, bill date and supplier reference");
+    if (db.docs.some(
+      (d) => d.receiptId === source.id || d.kind === "Purchase" && d.party === source.party && d.vendorRef?.trim().toLowerCase() === ref.toLowerCase()
+    ))
+      throw Error("Receipt or supplier reference already billed");
+    const y = +a.date.slice(0, 4) - (+a.date.slice(5, 7) < 4 ? 1 : 0);
+    const prefix = "PUR-" + y + "-";
+    const no2 = prefix + String(
+      db.docs.filter((d) => d.no.startsWith(prefix)).length + 1
+    ).padStart(4, "0");
+    const bill = {
+      ...source,
+      kind: "Purchase",
+      no: no2,
+      id: uid(),
+      receiptId: source.id,
+      sourceNo: source.no,
+      date: a.date,
+      time: Date.now(),
+      method: "Credit",
+      paid: 0,
+      vendorRef: ref,
+      movements: [],
+      note: "Matched to " + source.no + " \xB7 " + source.sourceNo
+    };
+    next.docs = [bill, ...db.docs];
+    return next;
+  }
+  if (source?.kind !== "Purchase order") throw Error("Select a purchase order");
+  const { remaining, status } = orderStatus(db, source);
+  if (a.type !== "receive") {
+    if (role !== "Owner") throw Error("Owner approval required");
+    if (!(status === "Pending" && ["approve", "reject"].includes(a.type) || ["Partial", "Approved"].includes(status) && a.type === "close"))
+      throw Error("Order status changed");
+    const note = String(a.note || "").trim();
+    if (a.type !== "approve" && !note) throw Error("Enter a reason");
+    if (a.type === "approve" && !source.person)
+      throw Error("Recreate this order with a supplier");
+    next.buying = {
+      offers,
+      events: [
+        { order: a.id, type: a.type, note, user, time: Date.now() },
+        ...events
+      ]
+    };
+    return next;
+  }
+  if (!["Approved", "Partial"].includes(status) || !source.person || a.date < source.date)
+    throw Error("Check approval and receipt date");
+  if (source.settings.inclusive !== db.settings.inclusive || source.settings.tax !== db.settings.tax)
+    throw Error("Tax settings changed. Review the order first.");
+  let discount = 0;
+  const lines = source.lines.flatMap((l, j) => {
+    const input = a.rows?.[j], qty = input?.qty ?? 0;
+    if (!Number.isFinite(qty) || qty < 0 || qty > remaining[j] || units(qty) !== qty)
+      throw Error("Check receipt quantity for " + l.name);
+    if (!qty) return [];
+    const i = db.items.find((i2) => i2.id === l.id);
+    if (!i || !!i.service !== !!l.service)
+      throw Error("Check product type for " + l.name);
+    const part = l.part || 0;
+    discount += Math.round(part * remaining[j] / l.qty) - Math.round(part * (remaining[j] - qty) / l.qty);
+    return [
+      {
+        ...l,
+        qty,
+        orderLine: j,
+        batch: input.batch || "",
+        expiry: input.expiry || "",
+        serials: input.serials || ""
+      }
+    ];
+  });
+  const receipt = post(db, {
+    ...blank("Purchase"),
+    lines,
+    date: a.date,
+    party: source.party,
+    site: source.site,
+    place: source.place,
+    inter: source.inter,
+    method: "Credit",
+    discount: discount / 100,
+    note: String(a.note || "").trim()
+  });
+  const no = "GRN-" + String(
+    1 + db.docs.filter((d) => d.kind === "Goods receipt").length
+  ).padStart(5, "0");
+  receipt.docs[0] = {
+    ...receipt.docs[0],
+    kind: "Goods receipt",
+    no,
+    sourceNo: source.no,
+    purchaseOrderId: source.id,
+    receivedBy: user
+  };
+  receipt.rev = next.rev;
+  return receipt;
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   activeShift,
@@ -1649,6 +1871,7 @@ function quote(db, x) {
   balances,
   blank,
   books,
+  buyingAction,
   calculate,
   cash,
   chart,
@@ -1668,6 +1891,7 @@ function quote(db, x) {
   money,
   openDate,
   orderAction,
+  orderStatus,
   paise,
   payable,
   post,
@@ -1677,6 +1901,7 @@ function quote(db, x) {
   production,
   quote,
   reconcile,
+  reorderPlan,
   reprice,
   rewardAction,
   rewardBalance,
@@ -1685,6 +1910,7 @@ function quote(db, x) {
   splitOrder,
   stockHistory,
   sum,
+  supplierPrices,
   taxKeys,
   tenderTotals,
   tier,

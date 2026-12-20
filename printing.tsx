@@ -518,6 +518,7 @@ function Invoice({ d, balance }) {
         </div>
         <div>
           <h2>{d.giftId ? "Gift voucher" : title}</h2>
+          {d.approvalStatus && <p>Order status · {d.approvalStatus}</p>}
           {d.giftId && (
             <>
               <h2>{d.giftId}</h2>
@@ -536,7 +537,11 @@ function Invoice({ d, balance }) {
       <div className="recipient">
         <div>
           <small>
-            {k ? "Order" : d.kind.startsWith("Purchase") ? "Supplier" : "Party"}
+            {k
+              ? "Order"
+              : d.kind.startsWith("Purchase") || d.kind === "Goods receipt"
+                ? "Supplier"
+                : "Party"}
           </small>
           <b>{d.person?.name || "Walk-in"}</b> {d.person?.address}{" "}
           {d.person?.gst}
@@ -550,7 +555,12 @@ function Invoice({ d, balance }) {
           {[
             d.place && "Place of supply " + d.place,
             d.vendorRef && "Supplier ref " + d.vendorRef,
-            d.sourceNo && "Original invoice " + d.sourceNo,
+            d.sourceNo &&
+              (d.kind === "Goods receipt"
+                ? "Purchase order "
+                : d.receiptId
+                  ? "Goods receipt "
+                  : "Original invoice ") + d.sourceNo,
           ]
             .filter(Boolean)
             .join(" · ")}
@@ -745,6 +755,12 @@ function Invoice({ d, balance }) {
             )}
           </div>
         </>
+      )}
+      {d.kind === "Goods receipt" && (
+        <p>
+          Received by {d.receivedBy} · Goods receipt only. Supplier invoice
+          pending at receipt.
+        </p>
       )}
       {d.note && <p>{d.note}</p>}
       {!k && p.terms && s.terms && <div className="footerBill">{s.terms}</div>}

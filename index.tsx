@@ -1,3 +1,5 @@
+import { Buying } from "./buying";
+import { buyingAction, orderStatus } from "./model";
 import { Rewards, Offers } from "./rewards";
 import { quote, rewardAction } from "./model";
 import { Drawer } from "./drawer";
@@ -50,6 +52,7 @@ const icons: any = {
   Rewards: I.Gift,
   Sales: I.ReceiptText,
   Purchases: I.ShoppingBag,
+  Procurement: I.ClipboardCheck,
   Inventory: I.Package,
   Warehouses: I.Warehouse,
   Parties: I.Users,
@@ -360,6 +363,45 @@ function App() {
       else await open();
     });
   }, []);
+  async function applyBuying(op) {
+    if (busy.current) return false;
+    busy.current = true;
+    try {
+      const next = desk
+        ? await desk("buying", db.rev, op)
+        : buyingAction(db, op, username || "Demo", role);
+      if (!desk) localStorage.books = JSON.stringify(next);
+      D(next);
+      flash("Procurement updated");
+      return true;
+    } catch (e) {
+      flash(e);
+      return false;
+    } finally {
+      busy.current = false;
+    }
+  }
+  function draftOrder(i, offer, qty, site) {
+    if (
+      (x.lines.length || x.amount) &&
+      !confirm("Replace current draft? Hold it first to keep it.")
+    )
+      return;
+    const { img, lots, locations, ...rest } = i;
+    const price = offer
+      ? Math.round(
+          offer.price *
+            (s.inclusive && s.tax === "Regular" ? 1 + i.rate / 100 : 1),
+        )
+      : i.cost;
+    X({
+      ...blank("Purchase order"),
+      site,
+      party: offer?.party || "",
+      lines: [{ ...rest, qty, price }],
+    });
+    go(pos);
+  }
   async function applyReward(op) {
     if (busy.current) return false;
     busy.current = true;
@@ -451,6 +493,7 @@ function App() {
           "Manufacturing",
           "Expenses",
           "Purchases",
+          "Procurement",
           "Payments",
           "Warehouses",
           "Rewards",
@@ -535,7 +578,13 @@ function App() {
     modal("Party", i);
   }
   function preview(d) {
-    modal("Print preview", { ...d, design: printOptions(s, d.kind) });
+    modal("Print preview", {
+      ...d,
+      ...(d.kind === "Purchase order"
+        ? { approvalStatus: orderStatus(db, d).status }
+        : {}),
+      design: printOptions(s, d.kind),
+    });
   }
   function designDefaults() {
     const brand = v.sample
@@ -974,7 +1023,7 @@ function App() {
       "Duplicate",
       () => {
         let d = popup === "Print preview" ? v : docs[0];
-        if (d && !d.sample) {
+        if (d && !d.sample && types.includes(d.kind) && allowedKind(d.kind)) {
           X({
             ...blank(d.kind),
             party: d.party,
@@ -1113,6 +1162,7 @@ function App() {
     }
   }, [popup]);
   const map: any = {
+    Procurement: ["Purchase order"],
     Purchases: ["Purchase", "Purchase order", "Purchase return"],
     Sales: [
       "Sale",
@@ -1193,21 +1243,25 @@ function App() {
           d.person?.name || "Walk-in",
           time(d.date),
           <em className={outstanding(d) > 0 ? "due" : ""}>
-            {[
-              "Quotation",
-              "Delivery challan",
-              "KOT",
-              "Proforma",
-              "Purchase order",
-              "Production",
-              "Adjustment",
-            ].includes(d.kind)
-              ? "Issued"
-              : outstanding(d) > 0
-                ? outstanding(d) < d.total
-                  ? "Partial"
-                  : "Unpaid"
-                : "Paid"}
+            {d.kind === "Purchase order"
+              ? orderStatus(db, d).status
+              : d.kind === "Goods receipt"
+                ? "Received"
+                : [
+                      "Quotation",
+                      "Delivery challan",
+                      "KOT",
+                      "Proforma",
+                      "Purchase order",
+                      "Production",
+                      "Adjustment",
+                    ].includes(d.kind)
+                  ? "Issued"
+                  : outstanding(d) > 0
+                    ? outstanding(d) < d.total
+                      ? "Partial"
+                      : "Unpaid"
+                    : "Paid"}
           </em>,
           <b>{M(d.total)}</b>,
         ])}
@@ -2053,7 +2107,11 @@ function App() {
           </h2>
           <div className="row">
             <button onClick={() => commit(true)}>Save & print · F9</button>
-            {making || x.kind === "Adjustment" ? (
+            {x.kind === "Purchase order" ? (
+              <button className="primary" onClick={() => commit()}>
+                Submit for approval
+              </button>
+            ) : making || x.kind === "Adjustment" ? (
               <button className="primary" onClick={() => commit()}>
                 Post · Ctrl Enter
               </button>
@@ -2780,12 +2838,13 @@ function App() {
                   Settle {M(outstanding(v))}
                 </button>
               )}
-              {[
-                "Proforma",
-                "Quotation",
-                "Delivery challan",
-                "Purchase order",
-              ].includes(v.kind) &&
+              {["Purchase order", "Goods receipt"].includes(v.kind) &&
+                role !== "Cashier" && (
+                  <button onClick={() => go("Procurement")}>
+                    Open procurement
+                  </button>
+                )}
+              {["Proforma", "Quotation", "Delivery challan"].includes(v.kind) &&
                 role !== "Cashier" && (
                   <button
                     onClick={() => {
@@ -2795,9 +2854,7 @@ function App() {
                       )
                         return;
                       X({
-                        ...blank(
-                          v.kind === "Purchase order" ? "Purchase" : "Sale",
-                        ),
+                        ...blank("Sale"),
                         lines: v.lines,
                         site: v.site,
                         party: v.party,
@@ -2809,11 +2866,12 @@ function App() {
                       go(pos);
                     }}
                   >
-                    Convert to{" "}
-                    {v.kind === "Purchase order" ? "purchase" : "sale"}
+                    Convert to sale
                   </button>
                 )}
-              <button onClick={() => keys["Ctrl+d"][1]()}>Duplicate</button>
+              {types.includes(v.kind) && (
+                <button onClick={() => keys["Ctrl+d"][1]()}>Duplicate</button>
+              )}
             </>
           )}
         </Designer>
@@ -3146,7 +3204,17 @@ function App() {
                   })}
                 </span>
               </div>
-              {page === "Rewards" ? (
+              {page === "Procurement" ? (
+                <Buying
+                  db={db}
+                  owner={owner}
+                  apply={applyBuying}
+                  draft={draftOrder}
+                  preview={preview}
+                  Table={Table}
+                  csv={csv}
+                />
+              ) : page === "Rewards" ? (
                 <Rewards
                   db={db}
                   apply={applyReward}

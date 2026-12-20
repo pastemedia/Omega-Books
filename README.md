@@ -1,4 +1,15 @@
-# Omega Books 1.8 · offline Windows billing preview
+# Omega Books 1.9 · offline Windows billing preview
+
+## Phase 11 · Procurement
+
+Back up your data before upgrading. Check older orders against supplier bills. Omega Books recognises earlier conversions when a purchase has the same supplier and the original “From PO-…” note. If that note was changed or removed, review the order manually and reject any already fulfilled order before receiving goods.
+
+1. Under Procurement → Supplier prices, select a product. Compare each supplier’s latest recorded purchase cost after discount and before GST. A saved quotation takes precedence until expiry. Enter quotations excluding GST. Select a row to start an editable order. Check the supplier, tax basis, destination warehouse, quantities and prices before submitting.
+2. Reorder uses the selected warehouse’s available stock plus pending, approved and partially received order quantities. At or below the item threshold the suggested quantity brings projected stock to twice the threshold, with a minimum target of one unit. The default threshold is five. Select a row to start a single-item draft with the lowest available price. Add further lines in checkout. No orders are sent automatically.
+3. Submit the purchase order for approval. An owner reviews the order under Orders and approves or rejects it. Rejection and closing unreceived quantities require reasons. Cashiers have no procurement access. An order does not change stock or payables.
+4. Owners and managers can receive all or part of approved orders. Enter only accepted quantities and applicable batch or serial details. Record the delivery date and reference. Post receipt updates the warehouse and accrues net cost to Goods received not invoiced. Find the printable goods receipt note under Receipts. The tax amounts displayed on the receipt are estimates from the order.
+5. Select the receipt, check the supplier invoice, enter its reference and date and record the bill. This version supports one exact-match credit bill per receipt. A supplier invoice spanning multiple receipts or containing price differences requires separate reconciliation. Do not post a direct purchase for goods already received through Procurement. Matching clears the accrual, records input GST and creates a supplier payable without adding stock again. Settle it under Payments. Direct purchases remain available for purchases outside the order workflow.
+6. Filter and export the orders, receipts, supplier prices or reorder lists for review. Check goods received but still awaiting bills at period close.
 
 ## Phase 10 · Customer rewards
 
@@ -74,7 +85,7 @@ Settle or review held orders before upgrading. Older orders lack kitchen change 
 
 ## Start here
 
-Run Omega-Books-1.8-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
+Run Omega-Books-1.9-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
 
 Try Orbit Electronics in Demo. Click the company name at the bottom left, choose Create new company, enter a unique name and owner credentials. Keep your password safe. Each company has a separate set of records within one local SQLite file. Anyone with access to the Windows profile may be able to read these files. Use a protected Windows account and encrypted disk. Demo is open to all users.
 
@@ -88,7 +99,7 @@ Try Orbit Electronics in Demo. Click the company name at the bottom left, choose
 
 ## Workflows
 
-- Sales and Purchases include quotes, proformas, delivery records, purchase orders and returns. Only actual sales, purchases, returns, adjustments and production change stock. Returns are standalone entries. Check against the original invoice manually.
+- Sales and Purchases include quotes, proformas, delivery records, purchase orders and returns. Stock changes on sales, direct purchases, goods receipts, returns, adjustments and production. A matched bill leaves quantities unchanged. Returns are standalone entries. Check against the original invoice manually.
 - Manufacturing uses recipes. Edit the finished item, add components, then post a Production entry with the output quantity and optional wastage. Costs include consumed materials and wastage, with no labour or overhead allocation. Purchases and production update weighted average unit costs. Use Inventory → Adjust stock for corrections. Open an item to review and export the posting history. Stock before recorded movements is inferred. Expiry alerts include expired items and the next 30 days.
 - Restaurant opens a table, takeaway or delivery order. Kitchen ticket & hold saves the order and opens a kitchen print preview. Recall the held sale to settle. Reprinting a saved ticket reproduces that ticket.
 - Expenses, payments and receipts use the amount field. Use the notes for references. Reports support date ranges and CSV export. Gross profit uses saved unit costs. GST provides document and classification summaries for review only.
@@ -103,6 +114,6 @@ New Manufacturer and Restaurant companies start with the matching module enabled
 
 ## Developer notes
 
-Use Node 24, npm ci, npm run build, npm run check and npm test. Start with Electron 41.5.0 pointing at app/. desktop.cjs runs an isolated Linux Electron test with the runtime in /tmp/e and an X display. test.cjs, rewards.test.cjs, drawer.test.cjs, tracking.test.cjs, warehouse.test.cjs, accounts.test.cjs and print.test.cjs expect a static server on 127.0.0.1:8844 serving app/ and /usr/bin/chromium. PDF tests require Poppler. Browser mode uses disposable local storage for UI testing only.
+Use Node 24, npm ci, npm run build, npm run check and npm test. Start with Electron 41.5.0 pointing at app/. desktop.cjs runs an isolated Linux Electron test with the runtime in /tmp/e and an X display. test.cjs, buying.test.cjs, rewards.test.cjs, drawer.test.cjs, tracking.test.cjs, warehouse.test.cjs, accounts.test.cjs and print.test.cjs expect a static server on 127.0.0.1:8844 serving app/ and /usr/bin/chromium. PDF tests require Poppler. Browser mode uses disposable local storage for UI testing only.
 
 For Windows packaging, extract the official Electron 41.5.0 win32-x64 runtime to a clean directory, verify SHA256 80ca17147647872ddf2c5322e7aad198b67ab179954998eebc295316861ecd51, run node brand.mjs RUNTIME_DIRECTORY, then node manifest.mjs RUNTIME_DIRECTORY and makensis -DRUNTIME=RUNTIME_DIRECTORY setup.nsi on Linux with NSIS 3.11. The custom icon source is app/mark.svg. Microsoft Fluent Emoji illustrations and bundled dependency licenses are included in app/.

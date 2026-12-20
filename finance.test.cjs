@@ -234,3 +234,126 @@ test("tax checks flag supplier duplicates without removing either purchase", () 
   assert.equal(g.checks.length, 2);
   assert(g.issues.some((r) => r[2].includes("duplicate")));
 });
+const {
+  buyingAction,
+  orderStatus,
+  reorderPlan,
+  supplierPrices,
+  distribute,
+  available,
+  lotQty,
+  tenderTotals,
+} = require("./app/logic.cjs");
+const buy = (db, a, role = "Owner") => buyingAction(db, a, "Ops", role);
+function setupOrder() {
+  const b = company();
+  return record(b, "Purchase order", {
+    lines: [{ ...b.items[0], price: 10000, qty: 4 }],
+  });
+}
+test("PO approvals, rejection, closing remaining lines and reorder coverage", () => {
+  const db = setupOrder(),
+    id = db.docs[0].id;
+  assert.equal(reorderPlan(db, "")[0].qty, 6);
+  assert.throws(() => buy(db, { type: "approve", id }, "Manager"));
+  assert.throws(() => buy(db, { type: "reject", id }));
+  const rejected = buy(db, { type: "reject", id, note: "price" });
+  assert.equal(reorderPlan(rejected, "")[0].qty, 10);
+  assert.throws(() => buy(rejected, { type: "approve", id }));
+  const approved = buy(db, { type: "approve", id });
+  const closed = buy(approved, { type: "close", id, note: "Cancelled" });
+  assert.equal(orderStatus(closed, db.docs[0]).status, "Closed");
+  assert.throws(() =>
+    buy(closed, {
+      type: "receive",
+      id,
+      date: "2026-04-03",
+      rows: [{ qty: 1 }],
+    }),
+  );
+});
+test("partial receipts accrue inventory once and a matched supplier bill recognizes GST and payable", () => {
+  const b = setupOrder(),
+    order = b.docs[0],
+    id = order.id;
+  const receive = {
+    type: "receive",
+    id,
+    date: "2026-04-03",
+    rows: [{ qty: 2 }],
+  };
+  assert.throws(() => buy(b, receive));
+  const ok = buy(b, { type: "approve", id });
+  assert.throws(() => buy({ ...ok, finance: { lock: receive.date } }, receive));
+  const partial = buy(ok, receive, "Manager");
+  assert.equal(orderStatus(partial, order).status, "Partial");
+  assert.equal(partial.items[0].stock, 2);
+  const account = "Goods received not invoiced";
+  assert.equal(books(partial).rows.get(account).closing, -20000);
+  assert.equal(books(partial).gap, 0);
+  assert.equal(gstWorking(partial).amounts.input[0], 0);
+  assert.throws(() => buy(partial, { ...receive, rows: [{ qty: 3 }] }));
+  const bill = {
+    type: "bill",
+    id: partial.docs[0].id,
+    ref: "ABC",
+    date: "2026-04-04",
+  };
+  const invoiced = buy(partial, bill);
+  assert.equal(invoiced.items[0].stock, 2);
+  assert.equal(books(invoiced).rows.get(account).closing, 0);
+  assert.equal(books(invoiced).rows.get("Payables").closing, -23600);
+  assert.equal(books(invoiced).gap, 0);
+  assert.equal(gstWorking(invoiced).amounts.input[0], 1800);
+  assert.equal(tenderTotals(invoiced.docs).Cash, 0);
+  assert.throws(() => buy(invoiced, { ...bill, ref: "other" }));
+  const full = buy(invoiced, receive);
+  assert.equal(orderStatus(full, order).status, "Received");
+  assert.throws(() => buy(full, receive));
+  assert.throws(() =>
+    buy(full, { ...bill, id: full.docs[0].id, ref: " abc " }),
+  );
+});
+test("receipts respect tracked batches at the PO warehouse", () => {
+  let b = distribute(company(), { type: "site", name: "Factory" });
+  b = distribute(b, {
+    type: "track",
+    site: "W1",
+    mode: "Batch",
+    qty: 0,
+    item: "x",
+    date: "2026-04-01",
+  });
+  b = record(b, "Purchase order", { site: "W1" });
+  const id = b.docs[0].id;
+  b = buy(b, { type: "approve", id });
+  const action = {
+    type: "receive",
+    id,
+    date: "2026-04-02",
+    rows: [{ qty: 1 }],
+  };
+  assert.throws(() => buy(b, action));
+  const received = buy(b, { ...action, rows: [{ qty: 1, batch: "LOT1" }] });
+  assert.equal(available(received.items[0], ""), 0);
+  assert.equal(lotQty(received.items[0], "W1", "LOT1"), 1);
+});
+test("supplier comparison uses net purchase price and current quotes", () => {
+  const b = record(company(), "Purchase", { discount: 10 });
+  b.parties.push({ id: "p2", name: "Other" });
+  assert.equal(supplierPrices(b, "x")[0].price, 9000);
+  const op = { type: "quote", item: "x", party: "p2", price: 8500 };
+  assert.throws(() => buy(b, op, "Cashier"));
+  const quoted = buy(b, op, "Manager");
+  assert.equal(reorderPlan(quoted, "")[0].offer.party, "p2");
+  assert.equal(supplierPrices(quoted, "x").length, 2);
+});
+test("converted pre-1.9 orders stay out of incoming stock", () => {
+  const b = setupOrder(),
+    po = b.docs[0];
+  delete po.approvalRequired;
+  const prior = record(b, "Purchase", { note: "From " + po.no });
+  assert.equal(orderStatus(prior, po).status, "Previously converted");
+  assert.equal(reorderPlan(prior, "")[0].incoming, 0);
+  assert.throws(() => buy(prior, { type: "approve", id: po.id }));
+});
