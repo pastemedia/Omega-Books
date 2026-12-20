@@ -213,25 +213,25 @@ var require_papaparse = __commonJS({
             _escapeFormulae = /^[=+\-@\t\r].*$/;
           }
         }
-        function serialize(fields, data, skipEmptyLines) {
+        function serialize(fields2, data, skipEmptyLines) {
           var csv = "";
-          if (typeof fields === "string")
-            fields = JSON.parse(fields);
+          if (typeof fields2 === "string")
+            fields2 = JSON.parse(fields2);
           if (typeof data === "string")
             data = JSON.parse(data);
-          var hasHeader = Array.isArray(fields) && fields.length > 0;
+          var hasHeader = Array.isArray(fields2) && fields2.length > 0;
           var dataKeyedByField = !Array.isArray(data[0]);
           if (hasHeader && _writeHeader) {
-            for (var i = 0; i < fields.length; i++) {
+            for (var i = 0; i < fields2.length; i++) {
               if (i > 0)
                 csv += _delimiter;
-              csv += safe(fields[i], i);
+              csv += safe(fields2[i], i);
             }
             if (data.length > 0)
               csv += _newline;
           }
           for (var row = 0; row < data.length; row++) {
-            var maxCol = hasHeader ? fields.length : data[row].length;
+            var maxCol = hasHeader ? fields2.length : data[row].length;
             var emptyLine = false;
             var nullLine = hasHeader ? Object.keys(data[row]).length === 0 : data[row].length === 0;
             if (skipEmptyLines && !hasHeader) {
@@ -240,7 +240,7 @@ var require_papaparse = __commonJS({
             if (skipEmptyLines === "greedy" && hasHeader) {
               var line = [];
               for (var c = 0; c < maxCol; c++) {
-                var cx = dataKeyedByField ? fields[c] : c;
+                var cx = dataKeyedByField ? fields2[c] : c;
                 line.push(data[row][cx]);
               }
               emptyLine = line.join("").trim() === "";
@@ -249,7 +249,7 @@ var require_papaparse = __commonJS({
               for (var col = 0; col < maxCol; col++) {
                 if (col > 0 && !nullLine)
                   csv += _delimiter;
-                var colIdx = hasHeader && dataKeyedByField ? fields[col] : col;
+                var colIdx = hasHeader && dataKeyedByField ? fields2[col] : col;
                 csv += safe(data[row][colIdx], col);
               }
               if (row < data.length - 1 && (!skipEmptyLines || maxCol > 0 && !nullLine)) {
@@ -887,18 +887,18 @@ var require_papaparse = __commonJS({
             var delim = delimitersToGuess[i];
             var delta = 0, avgFieldCount = 0, emptyLinesCount = 0;
             fieldCountPrevRow = void 0;
-            var preview = new Parser({
+            var preview2 = new Parser({
               comments,
               delimiter: delim,
               newline,
               preview: 10
             }).parse(input);
-            for (var j = 0; j < preview.data.length; j++) {
-              if (skipEmptyLines && testEmptyLine(preview.data[j])) {
+            for (var j = 0; j < preview2.data.length; j++) {
+              if (skipEmptyLines && testEmptyLine(preview2.data[j])) {
                 emptyLinesCount++;
                 continue;
               }
-              var fieldCount = preview.data[j].length;
+              var fieldCount = preview2.data[j].length;
               avgFieldCount += fieldCount;
               if (typeof fieldCountPrevRow === "undefined") {
                 fieldCountPrevRow = fieldCount;
@@ -908,8 +908,8 @@ var require_papaparse = __commonJS({
                 fieldCountPrevRow = fieldCount;
               }
             }
-            if (preview.data.length > 0)
-              avgFieldCount /= preview.data.length - emptyLinesCount;
+            if (preview2.data.length > 0)
+              avgFieldCount /= preview2.data.length - emptyLinesCount;
             if (avgFieldCount > 1.99 && (typeof bestDelta === "undefined" || delta < bestDelta || delta === bestDelta && avgFieldCount > maxFieldCount)) {
               bestDelta = delta;
               bestDelim = delim;
@@ -943,7 +943,7 @@ var require_papaparse = __commonJS({
         var newline = config.newline;
         var comments = config.comments;
         var step = config.step;
-        var preview = config.preview;
+        var preview2 = config.preview;
         var fastMode = config.fastMode;
         var quoteChar;
         var renamedHeaders = null;
@@ -997,8 +997,8 @@ var require_papaparse = __commonJS({
                   return returnable();
               } else
                 pushRow(row.split(delim));
-              if (preview && i >= preview) {
-                data = data.slice(0, preview);
+              if (preview2 && i >= preview2) {
+                data = data.slice(0, preview2);
                 return returnable(true);
               }
             }
@@ -1070,7 +1070,7 @@ var require_papaparse = __commonJS({
                     if (aborted)
                       return returnable();
                   }
-                  if (preview && data.length >= preview)
+                  if (preview2 && data.length >= preview2)
                     return returnable(true);
                   break;
                 }
@@ -1110,7 +1110,7 @@ var require_papaparse = __commonJS({
                 if (aborted)
                   return returnable();
               }
-              if (preview && data.length >= preview)
+              if (preview2 && data.length >= preview2)
                 return returnable(true);
               continue;
             }
@@ -1330,6 +1330,7 @@ __export(model_exports, {
   diningTable: () => diningTable,
   dispatchDraft: () => dispatchDraft,
   distribute: () => distribute,
+  fields: () => fields,
   financeAction: () => financeAction,
   fresh: () => fresh,
   fulfil: () => fulfil,
@@ -1352,6 +1353,7 @@ __export(model_exports, {
   parseStatement: () => parseStatement,
   payable: () => payable,
   post: () => post,
+  preview: () => preview,
   printOptions: () => printOptions,
   printPapers: () => printPapers,
   printThemes: () => printThemes,
@@ -1815,9 +1817,9 @@ function gstWorking(db, from = "", to = "") {
     if (d.settings.tax !== "Regular")
       flag("Separate non-regular scheme before filing");
     for (const l of d.lines) {
-      const fields = [side, l.hsn || "Unclassified", l.unit || "", l.rate];
-      const id = JSON.stringify(fields);
-      if (!hsn.has(id)) hsn.set(id, [...fields, 0, 0, 0]);
+      const fields2 = [side, l.hsn || "Unclassified", l.unit || "", l.rate];
+      const id = JSON.stringify(fields2);
+      if (!hsn.has(id)) hsn.set(id, [...fields2, 0, 0, 0]);
       const r = hsn.get(id);
       r[4] = Math.round((r[4] + sign * l.qty) * 1e3) / 1e3;
       r[5] += sign * l.net;
@@ -2159,6 +2161,107 @@ function bankAction(db, op, user) {
       }
     },
     audit
+  };
+}
+
+// migration.ts
+var fields = {
+  items: "name sku barcode category price cost stock unit rate hsn warehouse batch expiry service".split(
+    " "
+  ),
+  parties: "name type phone gst address limit".split(" ")
+};
+var aliases = {
+  itemname: "name",
+  productname: "name",
+  partyname: "name",
+  customername: "name",
+  suppliername: "name",
+  itemcode: "sku",
+  sellingprice: "price",
+  saleprice: "price",
+  purchaseprice: "cost",
+  openingstock: "stock",
+  taxrate: "rate",
+  gstrate: "rate",
+  gstin: "gst",
+  creditlimit: "limit",
+  mobile: "phone",
+  hsncode: "hsn",
+  partytype: "type"
+};
+function preview(db, kind, grid) {
+  const inventory = kind === "items", cols = fields[kind];
+  if (!grid.length || grid.length > 10001)
+    throw Error("Use a header and up to 10,000 rows");
+  const keys = grid[0].map((c) => {
+    const k = String(c ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    return aliases[k] || k;
+  });
+  const missing = (inventory ? ["name", "sku", "price"] : ["name", "type"]).filter((k) => !keys.includes(k));
+  if (missing.length) throw Error("Missing columns \xB7 " + missing.join(", "));
+  if (cols.some((k) => keys.indexOf(k) !== keys.lastIndexOf(k)))
+    throw Error("Duplicate columns");
+  const ids = /* @__PURE__ */ new Set();
+  function reserve(r) {
+    const values = (inventory ? [r.sku, r.barcode] : ["name:" + r.name, r.gst && "gst:" + r.gst]).filter(Boolean).map((x) => String(x).trim().toUpperCase());
+    const unique = !values.some((x) => ids.has(x));
+    values.forEach((x) => ids.add(x));
+    return unique;
+  }
+  db[kind].forEach(reserve);
+  const records = [], errors = [];
+  grid.slice(1).forEach((row, i) => {
+    if (!row?.some((c) => String(c ?? "").trim())) return;
+    try {
+      let number = function(k, digits = 2) {
+        const s = r[k] || "0", n = Number(s);
+        if (!/^\d+(\.\d+)?$/.test(s) || (s.split(".")[1]?.length || 0) > digits || n > 1e10)
+          throw Error("Invalid " + k);
+        return n;
+      };
+      const r = { id: uid() };
+      for (const k of cols) {
+        const cell = row[keys.indexOf(k)];
+        r[k] = cell instanceof Date ? cell.toISOString().slice(0, 10) : String(cell ?? "").trim();
+      }
+      if (!r.name) throw Error("Missing name");
+      if (inventory) {
+        if (!r.sku || !r.price) throw Error("Missing SKU or price");
+        r.price = paise(number("price"));
+        r.cost = paise(number("cost"));
+        r.rate = number("rate");
+        r.stock = number("stock", 3);
+        if (r.rate > 100 || r.expiry && !validDay(r.expiry))
+          throw Error("Check tax or expiry");
+        if (!/^(yes|no|true|false|1|0)?$/i.test(r.service))
+          throw Error("Use yes or no for service");
+        r.service = /^(true|yes|1)$/i.test(r.service);
+        if (r.service && r.stock) throw Error("Services cannot have stock");
+        r.unit ||= r.service ? "service" : "pcs";
+      } else {
+        r.type = ["Customer", "Supplier", "Both"].find(
+          (t) => t.toLowerCase() === r.type.toLowerCase()
+        );
+        if (!r.type) throw Error("Use Customer, Supplier or Both");
+        r.limit = number("limit");
+        r.gst = r.gst.toUpperCase();
+        if (r.gst && !/^[A-Z0-9]{15}$/.test(r.gst)) throw Error("Check GSTIN");
+      }
+      if (!reserve(r))
+        throw Error(
+          inventory ? "Duplicate SKU or barcode" : "Duplicate name or GSTIN"
+        );
+      records.push(r);
+    } catch (e) {
+      errors.push([i + 2, e.message]);
+    }
+  });
+  if (!records.length && !errors.length) throw Error("No data rows");
+  return {
+    records,
+    errors,
+    ignored: keys.filter((k) => k && !cols.includes(k))
   };
 }
 
@@ -3991,6 +4094,7 @@ function fulfil(db, a, user, role) {
   diningTable,
   dispatchDraft,
   distribute,
+  fields,
   financeAction,
   fresh,
   fulfil,
@@ -4013,6 +4117,7 @@ function fulfil(db, a, user, role) {
   parseStatement,
   payable,
   post,
+  preview,
   printOptions,
   printPapers,
   printThemes,

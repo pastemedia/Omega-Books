@@ -1,3 +1,4 @@
+import { Migration } from "./migration-ui";
 import { Fulfilment } from "./fulfilment";
 import { fulfil, salesProgress, collections } from "./model";
 import { Jobs } from "./jobs";
@@ -70,6 +71,7 @@ const icons: any = {
   Reports: I.ChartNoAxesCombined,
   Accounts: I.BookOpen,
   Banking: I.Landmark,
+  Migration: I.FileSpreadsheet,
   GST: I.Landmark,
   Settings: I.Settings,
 };
@@ -540,7 +542,7 @@ function App() {
   const due = React.useMemo(() => balances(docs), [docs]);
   const outstanding = (d) => due.get(d.id) ?? d.total - d.paid;
   const visiblePage = (p) =>
-    (p !== "Banking" || owner) &&
+    (!["Banking", "Migration"].includes(p) || owner) &&
     !(
       (p === "Manufacturing" && s.manufacturing === false) ||
       (p === "Restaurant" && s.restaurant === false) ||
@@ -2464,6 +2466,7 @@ function App() {
             {desk && (
               <>
                 <h3>Security & data</h3>
+                <BackupControls desk={desk} flash={flash} />
                 <p>Company records and daily backups · {location}</p>
                 <div className="tabs">
                   {!demo && (
@@ -3339,7 +3342,15 @@ function App() {
                   })}
                 </span>
               </div>
-              {page === "Banking" ? (
+              {page === "Migration" ? (
+                <Migration
+                  db={db}
+                  save={save}
+                  Table={Table}
+                  csv={csv}
+                  flash={flash}
+                />
+              ) : page === "Banking" ? (
                 <Banking
                   db={db}
                   apply={(op) => applyFinance({ ...op, type: "bank" })}
@@ -3489,3 +3500,73 @@ function App() {
   );
 }
 createRoot($("#root")).render(<App />);
+
+function BackupControls({ desk, flash }) {
+  const [info, S] = React.useState<any>(),
+    [result, V] = React.useState<any>();
+  const refresh = (hours?) => desk("schedule", hours).then(S).catch(flash);
+  React.useEffect(() => {
+    refresh();
+  }, []);
+  return (
+    <article>
+      <h3>Scheduled company backups</h3>
+      <p>
+        While Omega Books is running, keep the latest 14 scheduled copies.
+        Missed backups run on startup. Store an additional copy on another
+        drive.
+      </p>
+      {info && (
+        <>
+          <div className="row">
+            <select
+              aria-label="Backup interval"
+              value={info.hours}
+              onChange={(e) => refresh(Number(e.target.value))}
+            >
+              {[
+                [0, "Off"],
+                [1, "Hourly"],
+                [6, "Every 6 hours"],
+                [24, "Daily"],
+                [168, "Weekly"],
+              ].map(([n, t]) => (
+                <option key={n} value={n}>
+                  {t}
+                </option>
+              ))}
+            </select>
+            <button onClick={() => refresh()}>Refresh status</button>
+            <button
+              onClick={async () => {
+                V(null);
+                try {
+                  V(await desk("verify"));
+                } catch (e) {
+                  flash(e);
+                }
+              }}
+            >
+              Verify backup
+            </button>
+          </div>
+          <p style={{ overflowWrap: "anywhere" }}>{info.folder}</p>
+          {info.last > 0 && (
+            <p>Last verified copy · {new Date(info.last).toLocaleString()}</p>
+          )}
+          {info.error && <p role="alert">{info.error}</p>}
+        </>
+      )}
+      {result && (
+        <p role="status">
+          {result.name} ·{" "}
+          {result.checked
+            ? "Checksum and structure verified"
+            : "Legacy backup · structure checked only"}{" "}
+          · {result.documents} documents · {result.items} items ·{" "}
+          {result.parties} parties · {result.time}
+        </p>
+      )}
+    </article>
+  );
+}

@@ -96,6 +96,112 @@ else
     function backup(file) {
       db.prepare("vacuum into ?").run(file);
     }
+
+    const digest = (value) =>
+      crypto.createHash("sha256").update(value).digest("hex");
+    function inspect(file, company, current) {
+      const x = JSON.parse(fs.readFileSync(file, "utf8"));
+      const { backupDigest, ...payload } = x;
+      if (
+        backupDigest !== undefined &&
+        digest(JSON.stringify(payload)) !== backupDigest
+      )
+        throw Error("Backup checksum mismatch");
+      validateFinance(x);
+      if (
+        !x.settings?.name ||
+        !["items", "docs", "parties", "held"].every((k) =>
+          Array.isArray(x[k]),
+        ) ||
+        (x.backupCompany !== undefined
+          ? x.backupCompany !== company
+          : x.settings.name !== current.settings.name) ||
+        x.items.some(
+          (i) =>
+            !i?.id ||
+            !i.name ||
+            !Number.isFinite(i.stock) ||
+            !Number.isSafeInteger(i.price),
+        ) ||
+        x.parties.some((p) => !p?.id || !p.name) ||
+        x.docs.some(
+          (d) =>
+            !d?.id ||
+            !d.no ||
+            !d.settings ||
+            !Number.isSafeInteger(d.total) ||
+            !Array.isArray(d.lines),
+        ) ||
+        x.held.some((h) => !h?.id || !Array.isArray(h.lines)) ||
+        ["items", "docs", "held", "parties"].some(
+          (k) => new Set(x[k].map((r) => r.id)).size !== x[k].length,
+        ) ||
+        new Set(x.docs.map((d) => d.no)).size !== x.docs.length
+      )
+        throw Error("Select a matching company backup");
+
+      return x;
+    }
+    function exportCompany(file, company, current) {
+      const payload = {
+        ...current,
+        backupCompany: company,
+        backupTime: new Date().toISOString(),
+      };
+      const content = JSON.stringify({
+        ...payload,
+        backupDigest: digest(JSON.stringify(payload)),
+      });
+      const tmp = file + "." + crypto.randomUUID() + ".tmp";
+      try {
+        fs.writeFileSync(tmp, content, { flag: "wx", flush: true });
+        inspect(tmp, company, current);
+        fs.renameSync(tmp, file);
+      } finally {
+        fs.rmSync(tmp, { force: true });
+      }
+    }
+    db.exec(
+      "create table if not exists schedules(company text primary key,hours integer,last integer,error text)",
+    );
+    const folder = (company) =>
+      path.join(dir, "Scheduled", digest(company).slice(0, 16));
+    function scheduled() {
+      for (const r of db
+        .prepare("select * from schedules where hours>0")
+        .all()) {
+        const now = Date.now();
+        if (r.last && now - r.last < r.hours * 3600000) continue;
+        try {
+          const dest = folder(r.company);
+          fs.mkdirSync(dest, { recursive: true });
+          const current = JSON.parse(
+            db.prepare("select data from books where id=?").get(r.company).data,
+          );
+          exportCompany(
+            path.join(dest, "snapshot-" + now + ".json"),
+            r.company,
+            current,
+          );
+          for (const name of fs
+            .readdirSync(dest)
+            .filter((n) => /^snapshot-[0-9]{13}\.json$/.test(n))
+            .sort()
+            .slice(0, -14))
+            fs.unlinkSync(path.join(dest, name));
+          db.prepare(
+            "update schedules set last=?,error='' where company=?",
+          ).run(now, r.company);
+        } catch (e) {
+          db.prepare("update schedules set error=? where company=?").run(
+            e.message,
+            r.company,
+          );
+        }
+      }
+    }
+    scheduled();
+    setInterval(scheduled, 60000).unref();
     function daily() {
       const file = path.join(
         dir,
@@ -610,62 +716,50 @@ else
             "select * from log where company=? order by rowid desc limit 300",
           )
           .all(id);
+
+      if (m === "schedule") {
+        if (a !== undefined) {
+          if (![0, 1, 6, 24, 168].includes(a)) throw Error("Invalid interval");
+          db.prepare(
+            "insert into schedules values(?,?,0,'') on conflict(company) do update set hours=excluded.hours,last=0,error=''",
+          ).run(id, a);
+          log("Backup interval in hours · " + a);
+          scheduled();
+        }
+        return {
+          folder: folder(id),
+          hours: 0,
+          ...db.prepare("select * from schedules where company=?").get(id),
+        };
+      }
       if (m === "backup") {
         let file = dialog.showSaveDialogSync(w, {
           defaultPath: id + "-" + Date.now() + ".json",
         });
         if (file) {
           if (!file.toLowerCase().endsWith(".json")) file += ".json";
-          const content = JSON.stringify({
-            ...get(),
-            backupCompany: id,
-            backupTime: new Date().toISOString(),
-          });
-          const tmp = file + "." + crypto.randomUUID() + ".tmp";
-          fs.writeFileSync(tmp, content, { flag: "wx" });
-          if (fs.readFileSync(tmp, "utf8") !== content)
-            throw Error("Backup verification failed");
-          fs.renameSync(tmp, file);
+          exportCompany(file, id, get());
           log("Exported company backup");
         }
         return !!file;
       }
-      if (m === "restore") {
+      if (m === "restore" || m === "verify") {
         let file = dialog.showOpenDialogSync(w, {
           properties: ["openFile"],
           filters: [{ name: "Omega Books", extensions: ["json"] }],
         })?.[0];
         if (!file) return;
-        const x = JSON.parse(fs.readFileSync(file, "utf8"));
-        validateFinance(x);
-        if (
-          !x.settings?.name ||
-          !["items", "docs", "parties", "held"].every((k) =>
-            Array.isArray(x[k]),
-          ) ||
-          (x.backupCompany !== undefined
-            ? x.backupCompany !== id
-            : x.settings.name !== get().settings.name) ||
-          x.items.some(
-            (i) =>
-              !i?.id ||
-              !i.name ||
-              !Number.isFinite(i.stock) ||
-              !Number.isSafeInteger(i.price),
-          ) ||
-          x.parties.some((p) => !p?.id || !p.name) ||
-          x.docs.some(
-            (d) =>
-              !d?.id ||
-              !d.no ||
-              !d.settings ||
-              !Number.isSafeInteger(d.total) ||
-              !Array.isArray(d.lines),
-          ) ||
-          x.held.some((h) => !h?.id || !Array.isArray(h.lines)) ||
-          new Set(x.docs.map((d) => d.no)).size !== x.docs.length
-        )
-          throw Error("Select a matching company backup");
+        const x = inspect(file, id, get());
+        if (m === "verify")
+          return {
+            name: x.settings.name,
+            time: x.backupTime,
+            checked: !!x.backupDigest,
+            items: x.items.length,
+            parties: x.parties.length,
+            documents: x.docs.length,
+          };
+        delete x.backupDigest;
         if (
           dialog.showMessageBoxSync(w, {
             type: "warning",

@@ -664,3 +664,38 @@ test("Cheques affect named accounts only on clearance", () => {
   });
   assert.equal(db.docs.length, 1);
 });
+test("Migration normalizes prices, flags duplicates and leaves original inventory intact", () => {
+  const db = company();
+  const result = bankLogic.preview(db, "items", [
+    ["Item Name", "Item Code", "Selling Price", "Stock", "Service", "Memo"],
+    ["Lamp", "0009", "20.03", 2, "no"],
+    ["Lamp", "0009", 25],
+    ["Work", "w", 20, 3, "yes"],
+    ["Invalid", "x", "0.001"],
+  ]);
+  assert.equal(result.records[0].price, 2003);
+  assert.equal(result.records[0].sku, "0009");
+  assert.deepEqual(result.ignored, ["memo"]);
+  assert.deepEqual(
+    result.errors.map((e) => e[0]),
+    [3, 4, 5],
+  );
+  assert.equal(db.items.length, 1);
+});
+test("Migration validates parties and reports duplicate headers", () => {
+  const grid = [
+    ["Party name", "Party type", "Mobile", "Credit limit"],
+    ["trade", "supplier"],
+    ["A", "both", "0004", 450],
+    ["B", "other"],
+  ];
+  const result = bankLogic.preview(company(), "parties", grid);
+  assert.equal(result.errors.length, 2);
+  assert.equal(result.records[0].limit, 450);
+  assert.equal(result.records[0].phone, "0004");
+  assert.throws(
+    () =>
+      bankLogic.preview(company(), "parties", [["name", "party name", "type"]]),
+    /Duplicate/,
+  );
+});

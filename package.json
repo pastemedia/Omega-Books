@@ -1,6 +1,6 @@
 {
   "name": "omega-books",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "",
   "main": "index.js",
   "scripts": {
@@ -25,7 +25,9 @@
     "qrcode.react": "^4.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "typescript": "^7.1.2"
+    "read-excel-file": "^9.3.30",
+    "typescript": "^7.1.2",
+    "write-excel-file": "^4.1.21"
   },
   "devDependencies": {
     "@resvg/resvg-js": "^2.6.2",

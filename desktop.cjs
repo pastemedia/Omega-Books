@@ -123,6 +123,11 @@ const { _electron } = require("playwright-core"),
     }, file);
     const call = (...args) => p.evaluate((a) => window.desk(...a), args);
     assert.equal(await call("backup"), true);
+    assert.equal((await call("verify")).checked, true);
+    const schedule = await call("schedule", 1);
+    assert.ok(schedule.last);
+    assert.equal(fs.readdirSync(schedule.folder).length, 1);
+    assert.equal((await call("schedule", 0)).hours, 0);
     assert.equal(JSON.parse(fs.readFileSync(file)).docs[0].total, 11800);
     await call("staff", "Clerk", "testing77", "Cashier");
     await assert.rejects(call("staff", "Other", "testing77", "Owner"));
@@ -137,6 +142,7 @@ const { _electron } = require("playwright-core"),
     const clerk = await call("open", "Acme", "Clerk", "testing77");
     assert.equal(clerk.role, "Cashier");
     await assert.rejects(call("backup"));
+    await assert.rejects(call("schedule", 1));
     await assert.rejects(
       call("finance", data.rev, { type: "lock", date: "2025-05-01" }),
     );
@@ -236,6 +242,7 @@ const { _electron } = require("playwright-core"),
       JSON.stringify({ ...JSON.parse(original), backupCompany: "Wrong" }),
     );
     await assert.rejects(call("restore"));
+    await assert.rejects(call("verify"), /checksum/);
     fs.writeFileSync(file, original);
     const restored = await call("restore");
     assert.equal(restored.items[0].stock, 9);

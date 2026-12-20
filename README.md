@@ -1,4 +1,16 @@
-# Omega Books 2.2 · offline Windows billing preview
+# Omega Books 2.3 · offline Windows billing preview
+
+## Phase 15 · Excel migration and backup verification
+
+Back up before upgrading. Sign in as Owner. Migration adds new products, services, customers and suppliers. Use the matching Excel template, or import a UTF-8 CSV. Only the first worksheet is read. Use values, format identifiers and phone numbers as text, and keep the header row. Maximum 5 MB and 10,000 data rows. Use trusted workbooks only.
+
+- Products require name, SKU and price. Prices and costs are rupees with up to two decimal places. Use up to three decimals for stock, YYYY-MM-DD for expiry, and yes or no for service. Services require zero stock.
+- Parties require name and type (Customer, Supplier or Both). Credit limit is in rupees. Duplicate product codes, party names and GSTINs block the batch. Export errors, correct the source and reload. Review ignored columns and preview rows before confirming.
+- Excel exports contain the template fields only. Use full company backups for transaction history, warehouse allocations, tracking, images and other company details. Review opening balances separately in Accounts.
+
+In Settings → Security & data, select an interval to create an immediate company JSON backup and subsequent hourly, six-hourly, daily or weekly copies. Scheduling defaults to off. The desktop app checks every minute while running and catches up on launch. Refresh status to check the last successful copy or error. The latest 14 scheduled copies per company stay under Scheduled in the data folder. Existing daily SQLite snapshots continue independently.
+
+Use Verify backup to check a company JSON file without changing current data. New backups include a SHA-256 checksum for accidental corruption. Legacy files receive structural checks only. Use trusted backups from the same company. Restore repeats verification and takes a safety snapshot before replacement. Files are unencrypted. Protect the folder and keep a separate off-device copy. Company JSON excludes staff accounts, audit history and schedule settings.
 
 ## Phase 14 · Banking
 
@@ -117,7 +129,7 @@ Settle or review held orders before upgrading. Older orders lack kitchen change 
 
 ## Start here
 
-Run Omega-Books-2.2-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
+Run Omega-Books-2.3-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
 
 Try Orbit Electronics in Demo. Click the company name at the bottom left, choose Create new company, enter a unique name and owner credentials. Keep your password safe. Each company has a separate set of records within one local SQLite file. Anyone with access to the Windows profile may be able to read these files. Use a protected Windows account and encrypted disk. Demo is open to all users.
 
@@ -146,6 +158,6 @@ New Manufacturer and Restaurant companies start with the matching module enabled
 
 ## Developer notes
 
-Use Node 24, npm ci, npm run build, npm run check and npm test. Start with Electron 41.5.0 pointing at app/. desktop.cjs runs an isolated Linux Electron test with the runtime in /tmp/e and an X display. test.cjs, banking.test.cjs, fulfilment.test.cjs, jobs.test.cjs, buying.test.cjs, rewards.test.cjs, drawer.test.cjs, tracking.test.cjs, warehouse.test.cjs, accounts.test.cjs and print.test.cjs expect a static server on 127.0.0.1:8844 serving app/ and /usr/bin/chromium. PDF tests require Poppler. Browser mode uses disposable local storage for UI testing only.
+Use Node 24, npm ci, npm run build, npm run check and npm test. Start with Electron 41.5.0 pointing at app/. desktop.cjs runs an isolated Linux Electron test with the runtime in /tmp/e and an X display. test.cjs, excel.test.cjs, banking.test.cjs, fulfilment.test.cjs, jobs.test.cjs, buying.test.cjs, rewards.test.cjs, drawer.test.cjs, tracking.test.cjs, warehouse.test.cjs, accounts.test.cjs and print.test.cjs expect a static server on 127.0.0.1:8844 serving app/ and /usr/bin/chromium. PDF tests require Poppler. Browser mode uses disposable local storage for UI testing only.
 
 For Windows packaging, extract the official Electron 41.5.0 win32-x64 runtime to a clean directory, verify SHA256 80ca17147647872ddf2c5322e7aad198b67ab179954998eebc295316861ecd51, run node brand.mjs RUNTIME_DIRECTORY, then node manifest.mjs RUNTIME_DIRECTORY and makensis -DRUNTIME=RUNTIME_DIRECTORY setup.nsi on Linux with NSIS 3.11. The custom icon source is app/mark.svg. Microsoft Fluent Emoji illustrations and bundled dependency licenses are included in app/.

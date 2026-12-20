@@ -2222,3 +2222,4 @@ export function fulfil(db, a, user, role) {
   return { ...result, rev: next.rev, docs: [invoice, challan, ...db.docs] };
 }
 export * from "./banking";
+export * from "./migration";
