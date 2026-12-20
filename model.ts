@@ -188,6 +188,13 @@ export function production(x, items) {
   };
 }
 export function post(db: any, x: any) {
+  return prepareDocument(db, x, false);
+}
+export function irpPreview(db: any, x: any) {
+  if (x.kind !== "Sale") throw Error("Choose a sale");
+  return prepareDocument(db, x, true).docs[0];
+}
+function prepareDocument(db: any, x: any, previewOnly: boolean) {
   if (
     x.bankAccount &&
     x.bankAccount !== "Bank" &&
@@ -233,7 +240,7 @@ export function post(db: any, x: any) {
   if (x.waste < 0 || !Number.isFinite(+x.discount))
     throw Error("Invalid amounts");
   if (!x.date) throw Error("Date required");
-  if (db.settings.irn && k === "Sale" && person?.gst)
+  if (!previewOnly && db.settings.irn && k === "Sale" && person?.gst)
     throw Error(
       "IRN required. Use a proforma and complete registration externally.",
     );
@@ -2243,3 +2250,4 @@ export function fulfil(db, a, user, role) {
 }
 export * from "./banking";
 export * from "./migration";
+export * from "./gst-export";

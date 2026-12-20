@@ -1,4 +1,5 @@
 import { liquid } from "./banking";
+import { Portal } from "./gst-ui";
 import React, { useState, useMemo } from "react";
 import {
   Download,
@@ -42,6 +43,7 @@ const buttons = [
 const gstButtons = [
   "Sales & purchases",
   "GSTR-1",
+  "JSON exports",
   "GSTR-3B",
   "Tax reconciliation",
   "HSN / SAC",
@@ -50,6 +52,7 @@ const gstButtons = [
   "Checks",
 ];
 export function Accounts({
+  Form,
   db,
   gst,
   owner,
@@ -629,10 +632,24 @@ export function Accounts({
   }
   function taxation() {
     const { docs, summary, checks, hsn, amounts } = tax;
+    if (view === "JSON exports")
+      return (
+        <Portal
+          db={db}
+          Form={Form}
+          Table={Table}
+          apply={apply}
+          owner={owner}
+          csv={csv}
+        />
+      );
     if (view === "GSTR-1")
       return (
         <>
           <p>
+            <button onClick={() => jump("JSON exports")}>
+              GSTR-1 JSON · E-way bill · E-invoice
+            </button>
             Outward invoice working paper by recorded rate. Returns are
             negative. Verify place of supply, GSTIN, special categories and
             original references. Select a row to inspect the source.

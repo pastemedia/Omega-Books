@@ -1,0 +1,270 @@
+import React, { useState, useMemo } from "react";
+import { gstr1, supplyJSON } from "./gst-export";
+import { money, date } from "./model";
+import { Download } from "lucide-react";
+function Export({ file, json }) {
+  const [checked, C] = useState(false);
+  const content = JSON.stringify(json, null, 2);
+  React.useEffect(() => C(false), [content]);
+  if (!json) return null;
+  return (
+    <>
+      <details>
+        <summary>Inspect JSON draft</summary>
+        <pre style={{ maxHeight: 260, overflow: "auto" }}>{content}</pre>
+      </details>
+      <p>
+        Offline draft · Validate in the current official utility. No submission,
+        IRN, e-way number or filing acknowledgement is generated.
+      </p>
+      <label
+        style={{
+          display: "flex",
+          gap: 8,
+          alignItems: "center",
+          marginBlock: 12,
+        }}
+      >
+        <input
+          style={{ width: 16, height: 16, margin: 0 }}
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => C(e.target.checked)}
+        />{" "}
+        I reviewed the source records and scope
+      </label>
+      <button
+        type="button"
+        className="primary"
+        disabled={!checked}
+        onClick={() => {
+          const a = document.createElement("a");
+          a.download = file.replace(/[^a-z0-9_-]/gi, "-") + ".json";
+          a.href = URL.createObjectURL(
+            new Blob([content], { type: "application/json" }),
+          );
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+        }}
+      >
+        <Download />
+        Export JSON
+      </button>
+    </>
+  );
+}
+export function Supply({ d, Form, initial = "E-invoice", draft = false }: any) {
+  const [mode, T] = useState(initial);
+  const [v, V] = useState<any>({
+    fromAddress: d.settings.address || "",
+    toAddress: d.person?.address || "",
+    vehicleType: "R",
+  });
+  let json, error;
+  try {
+    json = supplyJSON(d, v, mode);
+  } catch (e) {
+    error = e.message;
+  }
+  return (
+    <>
+      <h3>
+        {d.no} · {d.date} · {money(d.total)}
+      </h3>
+      {draft && (
+        <p>
+          Unposted preview. This number is provisional and is not reserved.
+          Confirm the final number and amounts before external registration.
+        </p>
+      )}
+      <div className="tabs">
+        {["E-invoice", "E-way bill", "E-invoice + transport"]
+          .filter((t) => !(draft && t === "E-way bill"))
+          .map((t) => (
+            <button
+              key={t}
+              type="button"
+              className={mode === t ? "active" : ""}
+              onClick={() => T(t)}
+            >
+              {t}
+            </button>
+          ))}
+      </div>
+      <p>
+        Regular domestic supply only · Direct dispatch to the billing address.
+        Transport supports road vehicles. Use the IRP route where e-invoicing
+        applies.
+      </p>
+      <Form
+        v={v}
+        set={V}
+        fields={[
+          ["fromAddress", "Dispatch address"],
+          ["fromCity", "Dispatch city"],
+          ["fromPin", "Dispatch PIN"],
+          ...(!d.person?.name ? [["buyerName", "Buyer name"]] : []),
+          ["toAddress", "Delivery address"],
+          ["toCity", "Delivery city"],
+          ["toPin", "Delivery PIN"],
+          ...(mode === "E-invoice"
+            ? []
+            : [
+                ["distance", "Distance · km"],
+                ["vehicle", "Vehicle number"],
+                [
+                  "vehicleType",
+                  "Vehicle type",
+                  [
+                    ["R", "Regular"],
+                    ["O", "Over dimensional"],
+                  ],
+                ],
+              ]),
+        ]}
+      />
+      {error ? (
+        <p role="alert">{error}</p>
+      ) : (
+        <Export file={mode + "-" + d.no} json={json} />
+      )}
+    </>
+  );
+}
+export function Portal({ db, Form, Table, apply, owner, csv }) {
+  const [month, M] = useState(date().slice(0, 7)),
+    [id, I] = useState(""),
+    [refs, R] = useState<any>({});
+  const report = useMemo(() => gstr1(db, month), [db, month]);
+  const invoices = db.docs.filter(
+    (d) => d.kind === "Sale" && d.date.slice(0, 7) === month,
+  );
+  const d = invoices.find((i) => i.id === id),
+    saved = db.finance?.portal?.[id];
+  return (
+    <>
+      <h3>GST JSON exports</h3>
+      <label>
+        Full reporting month{" "}
+        <input
+          type="month"
+          value={month}
+          onChange={(e) => {
+            M(e.target.value);
+            I("");
+            R({});
+          }}
+        />
+      </label>
+      <p>
+        This month overrides the report dates above. Choose a sale for transport
+        or IRP details.
+      </p>
+      <select
+        aria-label="Export document"
+        value={id}
+        onChange={(e) => {
+          I(e.target.value);
+          R({});
+        }}
+      >
+        <option value="">GSTR-1 · Entire month</option>
+        {invoices.map((d) => (
+          <option key={d.id} value={d.id}>
+            {d.no} · {d.person?.name || "Consumer"} · {money(d.total)}
+          </option>
+        ))}
+      </select>
+      {d ? (
+        <>
+          <Supply
+            key={id}
+            d={d}
+            Form={Form}
+            initial={d.person?.gst ? "E-invoice" : "E-way bill"}
+          />
+          <h3>External references</h3>
+          <p>
+            Manually recorded from the portal. Verify authenticity separately.
+          </p>
+          {saved && (
+            <p style={{ overflowWrap: "anywhere" }}>
+              {saved.irn && "IRN " + saved.irn + " · "}
+              {saved.eway && "EWB " + saved.eway + " · "}
+              {saved.user}
+            </p>
+          )}
+          {owner && (
+            <>
+              <Form
+                v={refs}
+                set={R}
+                fields={[
+                  ["irn", "External IRN"],
+                  ["eway", "E-way bill number"],
+                ]}
+              />
+              <button
+                onClick={async () => {
+                  if (await apply({ type: "portal", id, ...refs })) R({});
+                }}
+              >
+                Record references
+              </button>
+            </>
+          )}
+        </>
+      ) : (
+        <>
+          <p>
+            Taxable domestic B2B, B2CS, B2CL and registered credit notes · HSN
+            and invoice series included. Check other document series,
+            cancellations, advances, amendments, e-commerce, exports, special
+            supplies and IRP auto-population separately before uploading.
+          </p>
+          <h3>
+            {month} · {report.rows.length} valid documents ·{" "}
+            {report.issues.length} blocking issues
+          </h3>
+          <div className="row controls">
+            {["Taxable", "GST", "Invoice value"].map((title, i) => (
+              <b key={title}>
+                {title} ·{" "}
+                {money(report.rows.reduce((sum, r) => sum + r[i + 3], 0))}
+              </b>
+            ))}
+          </div>
+          {Object.values(db.finance?.portal || {}).length > 0 &&
+            invoices.some((i) => db.finance?.portal?.[i.id]?.irn) && (
+              <p role="alert">
+                This month includes recorded IRNs. Reconcile auto-populated
+                invoices before upload to avoid duplication.
+              </p>
+            )}
+          {report.issues.length ? (
+            <>
+              <button
+                onClick={() => csv([["Document", "Issue"], ...report.issues])}
+              >
+                Download issues
+              </button>
+              <Table heads={["Document", "Issue"]} rows={report.issues} />
+            </>
+          ) : (
+            <Export
+              file={"GSTR1-" + report.json.gstin + "-" + month}
+              json={report.json}
+            />
+          )}
+          <Table
+            heads={["Document", "Section", "State", "Taxable", "GST", "Total"]}
+            rows={report.rows.map((r) => [
+              ...r.slice(0, 3),
+              ...r.slice(3).map((n) => money(n)),
+            ])}
+          />
+        </>
+      )}
+    </>
+  );
+}

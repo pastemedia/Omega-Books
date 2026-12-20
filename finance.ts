@@ -88,6 +88,45 @@ export function financeAction(db, op, user, now = Date.now()) {
       throw Error("Enter a unique account name and group");
     f.accounts = [...f.accounts, { name, group: op.group }];
     audit = "New account · " + name;
+  } else if (op.type === "portal") {
+    const doc = db.docs.find((d) => d.kind === "Sale" && d.id === op.id);
+    const irn = op.irn?.trim() || "",
+      eway = op.eway?.trim() || "";
+    if (
+      !doc ||
+      (!irn && !eway) ||
+      (irn && (!doc.person?.gst || !/^[a-f0-9]{64}$/i.test(irn))) ||
+      (eway && !/^\d{12}$/.test(eway))
+    )
+      throw Error(
+        "Check registered buyer, 64-character IRN or 12-digit e-way number",
+      );
+    const old = f.portal?.[op.id];
+    if (
+      Object.entries(f.portal || {}).some(
+        ([id, r]: any) =>
+          id !== op.id &&
+          ((irn && r.irn?.toLowerCase() === irn.toLowerCase()) ||
+            (eway && r.eway === eway)),
+      )
+    )
+      throw Error("Reference already linked");
+    f.portal = {
+      ...f.portal,
+      [op.id]: {
+        irn: irn || old?.irn || "",
+        eway: eway || old?.eway || "",
+        user,
+        now,
+      },
+    };
+    audit =
+      "External GST reference · " +
+      doc.no +
+      " · " +
+      JSON.stringify(old || {}) +
+      " → " +
+      JSON.stringify(f.portal[op.id]);
   } else if (op.type === "lock") {
     if (op.date && !validDay(op.date)) throw Error("Invalid closing date");
     f.lock = op.date || "";

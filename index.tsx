@@ -1,3 +1,5 @@
+import { Supply } from "./gst-ui";
+import { irpPreview } from "./model";
 import { Migration } from "./migration-ui";
 import { Fulfilment } from "./fulfilment";
 import { fulfil, salesProgress, collections } from "./model";
@@ -2779,10 +2781,23 @@ function App() {
       ) : (
         <p>No held bills</p>
       );
+    if (popup === "IRP preview") return <Supply d={v} Form={Form} draft />;
     if (popup === "Payment")
       return (
         <>
           <h2>{calc.error || M(payTotal)}</h2>
+          {x.kind === "Sale" &&
+            parties.find((p) => p.id === x.party)?.gst &&
+            role !== "Cashier" && (
+              <button
+                type="button"
+                onClick={() =>
+                  run(() => modal("IRP preview", irpPreview(db, x)))
+                }
+              >
+                Prepare e-invoice JSON
+              </button>
+            )}
           {!!calc.reward?.gift && (
             <p>
               Bill {M(calc.total)} · Voucher {M(calc.reward.gift)} · Remaining{" "}
@@ -3443,6 +3458,7 @@ function App() {
                 />
               ) : ["Accounts", "GST"].includes(page) ? (
                 <Accounts
+                  Form={Form}
                   key={page}
                   db={db}
                   gst={page === "GST"}

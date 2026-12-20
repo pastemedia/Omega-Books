@@ -699,3 +699,77 @@ test("Migration validates parties and reports duplicate headers", () => {
     /Duplicate/,
   );
 });
+const { gstr1, supplyJSON, irpPreview } = require("./app/logic.cjs");
+function gstDemo() {
+  const b = company();
+  b.settings.gst = "14AAAAA0000A1Z9";
+  b.parties[0].gst = "14BBBBB0000B1Z0";
+  b.items[0].stock = 100;
+  return b;
+}
+test("GSTR-1 separates consumers, registered sales and credits and nets HSN", () => {
+  let b = record(gstDemo(), "Sale", { place: "Manipur" });
+  b = record(b, "Sales return", { place: "14", sourceNo: b.docs[0].no });
+  b = record(b, "Sale", { party: "", place: "14" });
+  b = record(b, "Sale", {
+    party: "",
+    place: "Assam",
+    inter: true,
+    lines: [{ ...b.items[0], price: 10000000, qty: 1 }],
+  });
+  const { json, issues } = gstr1(b, "2026-04");
+  assert.deepEqual(issues, []);
+  assert.equal(json.fp, "042026");
+  assert.equal(json.b2b[0].inv[0].itms[0].itm_det.camt, 18);
+  assert.equal(json.cdnr[0].nt[0].val, 236);
+  assert.equal(json.hsn.hsn_b2b[0].txval, 0);
+  assert.equal(json.b2cs[0].txval, 200);
+  assert.equal(json.b2cl[0].inv[0].val, 118000);
+  assert.equal(json.doc_issue.doc_det.length, 2);
+  assert.equal(gstr1(b, "2026-05").json, null);
+  b.docs[0].place = "14";
+  assert.equal(gstr1(b, "2026-04").json, null);
+});
+test("Road transport, combined IRP and draft controls", () => {
+  const b = gstDemo();
+  const v = {
+    fromAddress: "Main street",
+    toAddress: "Station road",
+    fromCity: "Imphal",
+    toCity: "Imphal",
+    fromPin: "795001",
+    toPin: "795002",
+    vehicle: "MN01AB1234",
+    distance: "12",
+  };
+  const x = {
+    ...blank("Sale"),
+    party: "p",
+    place: "14",
+    lines: [{ ...b.items[0], qty: 1 }],
+  };
+  const d = irpPreview(b, x);
+  assert.equal(supplyJSON(d, v, "E-way bill").billLists[0].totInvValue, 236);
+  b.settings.irn = true;
+  assert.throws(() => post(b, x), /IRN/);
+  assert.equal(b.docs.length, 0);
+  const draft = irpPreview(b, x);
+  assert.throws(() => supplyJSON(draft, v, "E-way bill"), /IRP/);
+  const [invoice] = supplyJSON(draft, v, "E-invoice + transport");
+  assert.equal(invoice.ItemList[0].CgstAmt, 18);
+  assert.equal(invoice.EwbDtls.Distance, 12);
+  assert.throws(() => supplyJSON(draft, { ...v, toPin: "" }, "E-invoice"));
+  assert.equal(b.items[0].stock, 100);
+});
+test("GST export blocks bad checksum and inconsistent tax, references separately audited", () => {
+  let b = record(gstDemo(), "Sale", { place: "14" });
+  const d = b.docs[0];
+  assert.throws(() => act(b, { type: "portal", id: d.id, irn: "bad" }));
+  b = act(b, { type: "portal", id: d.id, eway: "123456789012" });
+  assert.equal(b.finance.portal[d.id].eway, "123456789012");
+  d.total++;
+  assert.equal(gstr1(b, "2026-04").json, null);
+  d.total--;
+  d.person.gst = "14BBBBB0000B1Z1";
+  assert.match(gstr1(b, "2026-04").issues[0][1], /checksum/);
+});

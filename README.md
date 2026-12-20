@@ -1,4 +1,27 @@
-# Omega Books 2.4 · offline Windows billing preview
+# Omega Books 2.5 · offline Windows billing preview
+
+## Phase 17 · GST JSON preparation
+
+Back up before upgrading. Open GST → JSON exports. These offline drafts have been tested with synthetic records. Current government schemas and live portal acceptance have **not** been verified. Use the applicable official utility to validate and reconcile the files before uploading. Export does not file a return, sign an invoice, register an IRN, generate an e-way number or authorize movement of goods.
+
+### Monthly GSTR-1
+
+Choose a full month from May 2025 onward. This selection is independent of the dates and summary cards above the export panel. Check the seller registration, customer registration, place of supply, HSN/SAC, tax split and quantities in the source documents. Use the state name or two-digit GST state code for place of supply. Download the issue list to investigate blocked records. Correct source records through the appropriate accounting process.
+
+The draft includes regular domestic taxable sales, B2B, B2CS, B2CL, registered sales credit notes, net consumer returns for supported small sales, separate B2B and B2C HSN summaries and recorded sales and credit-note series. The classifier assumes interstate unregistered invoice value above ₹1 lakh is B2CL. Verify the rule and HSN requirements for your filing period. Check the monthly totals against your books and reconcile IRP auto-populated entries before any upload.
+
+Review all omitted or special cases separately. These include nil returns, exempt and zero-rated supplies, exports, SEZ, reverse charge, cess, amendments, debit notes, large unregistered credit notes, e-commerce, advances, other document series and cancellations. Unsupported cases may not be identifiable from stored documents. Do not rely on passing local checks as evidence of completeness. Quarterly filing is outside this workflow.
+
+### E-invoice and e-way bill
+
+Select a sale under Export document. Complete address details, cities and six-digit PINs. Use the actual seller and recipient information. The draft assumes direct dispatch, with the buyer address also serving as the shipping address.
+
+- E-invoice produces a version 1.1 B2B invoice array. E-invoice + transport adds road transport details. Check tax-inclusive pricing, discount allocation, rounding, unit codes, eligibility and registration deadlines with your authorized IRP.
+- E-way bill prepares an outward road supply of goods using the bulk draft format. Check destination, vehicle, distance and transporter requirements. Use the IRP route where required. Service-only, mixed goods and services, multi-leg transport and third-party dispatch require separate review.
+- For an unposted registered sale, an owner or manager can open Payment → Prepare e-invoice JSON. The number is provisional. This action reserves nothing, posts nothing and does not bypass the external IRN restriction. Do not register a provisional number. The existing mandatory IRN setting still blocks local finalization. Signed response import and automatic finalization are not included.
+- Owners may record externally issued references against already posted sales. These are manual, audited annotations. A format check cannot authenticate a number. Address and vehicle edits in the export screen apply only to the draft.
+
+Use the [GST portal](https://www.gst.gov.in/), [authorized IRP directory](https://einvoice.gst.gov.in/) and [e-way bill portal](https://ewaybillgst.gov.in/) to verify the applicable process. Store exports securely.
 
 ## Phase 16 · Invoice designer
 
@@ -139,7 +162,7 @@ Settle or review held orders before upgrading. Older orders lack kitchen change 
 
 ## Start here
 
-Run Omega-Books-2.4-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
+Run Omega-Books-2.5-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
 
 Try Orbit Electronics in Demo. Click the company name at the bottom left, choose Create new company, enter a unique name and owner credentials. Keep your password safe. Each company has a separate set of records within one local SQLite file. Anyone with access to the Windows profile may be able to read these files. Use a protected Windows account and encrypted disk. Demo is open to all users.
 
@@ -168,6 +191,6 @@ New Manufacturer and Restaurant companies start with the matching module enabled
 
 ## Developer notes
 
-Use Node 24, npm ci, npm run build, npm run check and npm test. Start with Electron 41.5.0 pointing at app/. desktop.cjs runs an isolated Linux Electron test with the runtime in /tmp/e and an X display. test.cjs, excel.test.cjs, banking.test.cjs, fulfilment.test.cjs, jobs.test.cjs, buying.test.cjs, rewards.test.cjs, drawer.test.cjs, tracking.test.cjs, warehouse.test.cjs, accounts.test.cjs and print.test.cjs expect a static server on 127.0.0.1:8844 serving app/ and /usr/bin/chromium. PDF tests require Poppler. Browser mode uses disposable local storage for UI testing only.
+Use Node 24, npm ci, npm run build, npm run check and npm test. Start with Electron 41.5.0 pointing at app/. desktop.cjs runs an isolated Linux Electron test with the runtime in /tmp/e and an X display. test.cjs, gst.test.cjs, excel.test.cjs, banking.test.cjs, fulfilment.test.cjs, jobs.test.cjs, buying.test.cjs, rewards.test.cjs, drawer.test.cjs, tracking.test.cjs, warehouse.test.cjs, accounts.test.cjs and print.test.cjs expect a static server on 127.0.0.1:8844 serving app/ and /usr/bin/chromium. PDF tests require Poppler. Browser mode uses disposable local storage for UI testing only.
 
 For Windows packaging, extract the official Electron 41.5.0 win32-x64 runtime to a clean directory, verify SHA256 80ca17147647872ddf2c5322e7aad198b67ab179954998eebc295316861ecd51, run node brand.mjs RUNTIME_DIRECTORY, then node manifest.mjs RUNTIME_DIRECTORY and makensis -DRUNTIME=RUNTIME_DIRECTORY setup.nsi on Linux with NSIS 3.11. The custom icon source is app/mark.svg. Microsoft Fluent Emoji illustrations and bundled dependency licenses are included in app/.

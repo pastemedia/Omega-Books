@@ -1338,14 +1338,16 @@ __export(model_exports, {
   giftBalance: () => giftBalance,
   groups: () => groups,
   gstWorking: () => gstWorking,
+  gstr1: () => gstr1,
   guardShift: () => guardShift,
   guardTable: () => guardTable,
+  irpPreview: () => irpPreview,
   jobAction: () => jobAction,
   kitchenChanges: () => kitchenChanges,
   liquid: () => liquid,
   lotQty: () => lotQty,
   materialPlan: () => materialPlan,
-  money: () => money,
+  money: () => money2,
   openDate: () => openDate,
   orderAction: () => orderAction,
   orderStatus: () => orderStatus,
@@ -1370,9 +1372,11 @@ __export(model_exports, {
   salesProgress: () => salesProgress,
   shiftAction: () => shiftAction,
   splitOrder: () => splitOrder,
+  stateCode: () => stateCode,
   stockHistory: () => stockHistory,
   sum: () => sum,
   supplierPrices: () => supplierPrices,
+  supplyJSON: () => supplyJSON,
   taxKeys: () => taxKeys,
   tenderTotals: () => tenderTotals,
   tier: () => tier,
@@ -1459,6 +1463,28 @@ function financeAction(db, op, user, now = Date.now()) {
       throw Error("Enter a unique account name and group");
     f.accounts = [...f.accounts, { name, group: op.group }];
     audit = "New account \xB7 " + name;
+  } else if (op.type === "portal") {
+    const doc = db.docs.find((d) => d.kind === "Sale" && d.id === op.id);
+    const irn = op.irn?.trim() || "", eway = op.eway?.trim() || "";
+    if (!doc || !irn && !eway || irn && (!doc.person?.gst || !/^[a-f0-9]{64}$/i.test(irn)) || eway && !/^\d{12}$/.test(eway))
+      throw Error(
+        "Check registered buyer, 64-character IRN or 12-digit e-way number"
+      );
+    const old = f.portal?.[op.id];
+    if (Object.entries(f.portal || {}).some(
+      ([id, r]) => id !== op.id && (irn && r.irn?.toLowerCase() === irn.toLowerCase() || eway && r.eway === eway)
+    ))
+      throw Error("Reference already linked");
+    f.portal = {
+      ...f.portal,
+      [op.id]: {
+        irn: irn || old?.irn || "",
+        eway: eway || old?.eway || "",
+        user,
+        now
+      }
+    };
+    audit = "External GST reference \xB7 " + doc.no + " \xB7 " + JSON.stringify(old || {}) + " \u2192 " + JSON.stringify(f.portal[op.id]);
   } else if (op.type === "lock") {
     if (op.date && !validDay(op.date)) throw Error("Invalid closing date");
     f.lock = op.date || "";
@@ -1541,7 +1567,7 @@ function voucher(d) {
     if (amount) entries.push({ account, amount });
   }
   const sale = saleKinds.includes(d.kind), purchase = purchaseKinds.includes(d.kind), sign = d.kind.endsWith("return") ? -1 : 1;
-  function money2(dir) {
+  function money3(dir) {
     const split = Math.round(100 * (d.second || 0));
     const target = (n) => n === "Bank" ? d.bankAccount || "Bank" : n;
     put(target(d.method), dir * (d.paid - split - (d.reward?.gift || 0)));
@@ -1569,10 +1595,10 @@ function voucher(d) {
     put("Purchased services", services);
     put("Goods received not invoiced", -d.net);
   } else if (d.kind === "Gift issue") {
-    money2(1);
+    money3(1);
     put("Gift vouchers", -d.total);
   } else if (sale || purchase) {
-    money2(sale ? sign : -sign);
+    money3(sale ? sign : -sign);
     put(
       sale ? "Receivables" : "Payables",
       (sale ? sign : -sign) * (d.total - d.paid)
@@ -1599,7 +1625,7 @@ function voucher(d) {
     }
   } else if (["Receipt", "Supplier payment"].includes(d.kind)) {
     const receipt = d.kind === "Receipt", dir = receipt ? 1 : -1;
-    money2(dir);
+    money3(dir);
     const matched = d.allocations ? total(d.allocations, (l) => l.amount) : d.total;
     put(receipt ? "Receivables" : "Payables", -dir * matched);
     put(
@@ -1607,7 +1633,7 @@ function voucher(d) {
       -dir * (d.total - matched)
     );
   } else if (d.kind === "Expense") {
-    money2(-1);
+    money3(-1);
     put("Operating expenses", d.total);
   } else if (d.kind === "Adjustment") {
     const change = total(
@@ -1624,12 +1650,12 @@ function voucher(d) {
 function books(db, from = "", to = "") {
   const accounts = chart(db), ledger = [], issues = [];
   const rows = new Map(
-    [...accounts].map(([account, group2]) => [
+    [...accounts].map(([account, group3]) => [
       account,
-      { account, group: group2, opening: 0, dr: 0, cr: 0, closing: 0 }
+      { account, group: group3, opening: 0, dr: 0, cr: 0, closing: 0 }
     ])
   );
-  function add(source, lines) {
+  function add2(source, lines) {
     for (const line of lines) {
       const row = rows.get(line.account);
       if (!row) throw Error("Unknown account on " + source.no);
@@ -1648,7 +1674,7 @@ function books(db, from = "", to = "") {
       const lines = voucher(d);
       if (lines.some((l) => !accounts.has(l.account)))
         throw Error("Unknown payment method");
-      add(
+      add2(
         {
           date: d.date,
           time: d.time,
@@ -1672,7 +1698,7 @@ function books(db, from = "", to = "") {
   }
   for (const j of db.finance?.entries || []) {
     if (to && j.date > to) continue;
-    add(
+    add2(
       {
         date: j.date,
         time: j.now,
@@ -1685,14 +1711,14 @@ function books(db, from = "", to = "") {
   }
   ledger.sort((a, b) => a.date.localeCompare(b.date) || a.time - b.time);
   const trial = [...rows.values()].filter((r) => r.opening || r.dr || r.cr);
-  const group = (g, fn) => total(
+  const group2 = (g, fn) => total(
     trial.filter((r) => r.group === g),
     fn
   );
   const period = (r) => r.dr - r.cr, close = (r) => r.closing;
-  const income = 0 - group("Income", period), expenses = group("Expenses", period), profit = income - expenses;
-  const prior = 0 - group("Income", (r) => r.opening) - group("Expenses", (r) => r.opening);
-  const assets = group("Assets", close), liabilities = 0 - group("Liabilities", close), equity = 0 - group("Equity", close) + profit + prior;
+  const income = 0 - group2("Income", period), expenses = group2("Expenses", period), profit = income - expenses;
+  const prior = 0 - group2("Income", (r) => r.opening) - group2("Expenses", (r) => r.opening);
+  const assets = group2("Assets", close), liabilities = 0 - group2("Liabilities", close), equity = 0 - group2("Equity", close) + profit + prior;
   const dr = total(trial, (r) => r.dr), cr = total(trial, (r) => r.cr);
   const stock = total(
     db.items,
@@ -1737,8 +1763,8 @@ function gstWorking(db, from = "", to = "") {
   const amounts = { out: [0, 0, 0], input: [0, 0, 0], matched: [0, 0, 0] };
   for (const d of docs) {
     const sale = saleKinds.includes(d.kind), side = sale ? "Outward" : "Inward", sign = d.kind.endsWith("return") ? -1 : 1;
-    const gst = d.person?.gst?.trim() || "", review = db.finance?.reviews?.[d.id] || { status: "Pending" };
-    const segment = sale ? gst ? "B2B" : "B2C" : review.status;
+    const gst2 = d.person?.gst?.trim() || "", review = db.finance?.reviews?.[d.id] || { status: "Pending" };
+    const segment = sale ? gst2 ? "B2B" : "B2C" : review.status;
     const scope = d.inter ? "Interstate" : "Intrastate";
     const key2 = [side, segment, scope, d.kind].join("|");
     if (!summary.has(key2))
@@ -1755,12 +1781,12 @@ function gstWorking(db, from = "", to = "") {
     });
     if (!sale) checks.push({ d, review });
     const flag = (msg) => issues.push([d.no, d.date, msg]);
-    if (!gst && !sale) flag("Missing supplier GSTIN");
+    if (!gst2 && !sale) flag("Missing supplier GSTIN");
     if (!d.place?.trim()) flag("Place of supply missing");
     if (!sale && !d.vendorRef?.trim()) flag("Supplier reference missing");
-    if (!sale && d.vendorRef?.trim() && (gst || d.party)) {
+    if (!sale && d.vendorRef?.trim() && (gst2 || d.party)) {
       const ref = JSON.stringify([
-        gst || d.party,
+        gst2 || d.party,
         d.vendorRef.trim().toUpperCase(),
         d.kind
       ]);
@@ -1798,7 +1824,7 @@ function gstWorking(db, from = "", to = "") {
           d.kind,
           d.sourceNo || "",
           regular ? segment : "Other scheme",
-          gst,
+          gst2,
           d.place || "Review",
           scope,
           rate,
@@ -1810,7 +1836,7 @@ function gstWorking(db, from = "", to = "") {
         ]);
       }
     }
-    if (gst && !/^\d{2}[A-Z0-9]{13}$/.test(gst)) flag("Review GSTIN format");
+    if (gst2 && !/^\d{2}[A-Z0-9]{13}$/.test(gst2)) flag("Review GSTIN format");
     if (!d.settings.gst && d.tax) flag("Seller GSTIN missing");
     if (d.lines.some((l) => !l.hsn)) flag("Missing HSN / SAC");
     if (d.inter && (d.cgst || d.sgst) || !d.inter && d.igst || d.tax !== d.cgst + d.sgst + d.igst || d.total !== d.net + d.tax || total(d.lines, (l) => l.tax) !== d.tax || total(d.lines, (l) => l.net) !== d.net)
@@ -1879,7 +1905,7 @@ function parseStatement(raw, prior = []) {
   function col(...names) {
     return headings.findIndex((n) => names.includes(n));
   }
-  const day = col(
+  const day2 = col(
     "date",
     "txndate",
     "transactiondate",
@@ -1894,7 +1920,7 @@ function parseStatement(raw, prior = []) {
     "chequeno",
     "chqrefno"
   ), signed = col("amount", "signedamount"), dr = col("debit", "withdrawal", "withdrawalamt", "debitamount", "dr"), cr = col("credit", "deposit", "depositamt", "creditamount", "cr");
-  if (day < 0 || desc < 0 && ref < 0 || signed < 0 && (dr < 0 || cr < 0))
+  if (day2 < 0 || desc < 0 && ref < 0 || signed < 0 && (dr < 0 || cr < 0))
     throw Error(
       "Use Date, Description, Reference and either Amount or Debit and Credit"
     );
@@ -1908,7 +1934,7 @@ function parseStatement(raw, prior = []) {
   return data.map((row, j) => {
     try {
       if (row.length !== header.length) throw Error("Unexpected column count");
-      const rawDate = row[day].trim();
+      const rawDate = row[day2].trim();
       const iso = rawDate.replace(
         /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/,
         (_, d, m, y) => y + "-" + m.padStart(2, "0") + "-" + d.padStart(2, "0")
@@ -2266,10 +2292,412 @@ function preview(db, kind, grid) {
   };
 }
 
+// gst-export.ts
+var money = (n) => n / 100;
+var day = (s) => s.split("-").reverse().join("-");
+var states = "|Jammu and Kashmir|Himachal Pradesh|Punjab|Chandigarh|Uttarakhand|Haryana|Delhi|Rajasthan|Uttar Pradesh|Bihar|Sikkim|Arunachal Pradesh|Nagaland|Manipur|Mizoram|Tripura|Meghalaya|Assam|West Bengal|Jharkhand|Odisha|Chhattisgarh|Madhya Pradesh|Gujarat||Dadra and Nagar Haveli and Daman and Diu|Maharashtra||Karnataka|Goa|Lakshadweep|Kerala|Tamil Nadu|Puducherry|Andaman and Nicobar Islands|Telangana|Andhra Pradesh|Ladakh".split(
+  "|"
+);
+function stateCode(value) {
+  const s = String(value ?? "").trim().toLowerCase().replaceAll("&", "and");
+  const n = /^\d{1,2}$/.test(s) ? Number(s) : states.findIndex((x) => x.toLowerCase() === s);
+  if (!states[n])
+    throw Error("Enter a valid place of supply (state name or code)");
+  return String(n).padStart(2, "0");
+}
+function gst(value) {
+  const id = String(value || "").trim().toUpperCase();
+  if (!/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/.test(id))
+    throw Error("Check GSTIN format");
+  const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  const checksum = [...id.slice(0, 14)].reduce((total2, c, i) => {
+    const value2 = alphabet.indexOf(c) * (i % 2 + 1);
+    return total2 + Math.floor(value2 / 36) + value2 % 36;
+  }, 0);
+  if (id[14] !== alphabet[(36 - checksum % 36) % 36])
+    throw Error("Check GSTIN checksum");
+  stateCode(id.slice(0, 2));
+  return id;
+}
+function unit(l) {
+  if (l.service) return "OTH";
+  const key2 = String(l.unit || "").trim().toUpperCase();
+  const code = {
+    PC: "PCS",
+    PIECE: "PCS",
+    PIECES: "PCS",
+    KG: "KGS",
+    G: "GMS",
+    L: "LTR",
+    M: "MTR",
+    NO: "NOS",
+    UNIT: "NOS",
+    UNITS: "NOS",
+    PAIR: "PRS",
+    DOZEN: "DOZ"
+  }[key2] || key2;
+  if (!"BAG BAL BDL BKL BOU BOX BTL BUN CAN CBM CCM CMS CTN DOZ DRM GGK GMS GRS GYD KGS KLR KME MLT MTR MTS NOS PAC PCS PRS QTL ROL SET SQF SQM SQY TBS TGM THD TON TUB UGS UNT YDS OTH LTR".split(" ").includes(code))
+    throw Error("Review GST unit for " + l.name);
+  return code;
+}
+function check(d) {
+  if (d.settings.tax !== "Regular") throw Error("Regular GST only");
+  const seller = gst(d.settings.gst), buyer = d.person?.gst?.trim() ? gst(d.person.gst) : "", pos = stateCode(d.place);
+  if (buyer === seller) throw Error("Seller and buyer GSTIN are identical");
+  if (pos !== seller.slice(0, 2) !== !!d.inter)
+    throw Error("Place of supply conflicts with tax split");
+  if (!validDay(d.date) || !/^([a-zA-Z1-9])[a-zA-Z0-9/-]{0,15}$/.test(d.no))
+    throw Error("Check document number and date");
+  let net = 0, tax = 0;
+  const lines = d.lines.map((l) => {
+    if (!/^(?:\d{4}|\d{6}|\d{8})$/.test(l.hsn || ""))
+      throw Error("Check HSN/SAC for " + l.name);
+    if (!(l.rate > 0 && l.rate <= 100 && l.net > 0 && l.qty > 0) || !Number.isSafeInteger(l.tax) || Math.abs(l.net * l.rate / 100 - l.tax) > 1)
+      throw Error("Review zero, exempt or inconsistent line \xB7 " + l.name);
+    const c = d.inter ? 0 : Math.floor((tax + l.tax) / 2) - Math.floor(tax / 2);
+    tax += l.tax;
+    net += l.net;
+    return {
+      ...l,
+      uqc: unit(l),
+      cgst: c,
+      sgst: d.inter ? 0 : l.tax - c,
+      igst: d.inter ? l.tax : 0
+    };
+  });
+  if (!lines.length || net !== d.net || tax !== d.tax || net + tax !== d.total || d.igst !== (d.inter ? tax : 0) || d.cgst !== (d.inter ? 0 : Math.floor(tax / 2)) || d.sgst !== (d.inter ? 0 : Math.ceil(tax / 2)))
+    throw Error("Invoice totals do not reconcile");
+  return { seller, buyer, pos, lines };
+}
+function group(map, key2, seed) {
+  if (!map.has(key2)) map.set(key2, seed);
+  return map.get(key2);
+}
+function add(target, l, sign = 1) {
+  for (const [field, key2] of Object.entries({
+    txval: "net",
+    iamt: "igst",
+    camt: "cgst",
+    samt: "sgst"
+  }))
+    target[field] = (target[field] || 0) + sign * l[key2];
+  target.csamt = 0;
+}
+function rupees(r) {
+  const result = { ...r };
+  for (const key2 of ["txval", "iamt", "camt", "samt", "val"])
+    if (key2 in r) result[key2] = money(r[key2]);
+  return result;
+}
+function gstr1(db, month) {
+  const issues = [], rows = [], b2b = /* @__PURE__ */ new Map(), cdnr = /* @__PURE__ */ new Map(), b2cl = /* @__PURE__ */ new Map(), b2cs = /* @__PURE__ */ new Map(), hsn = /* @__PURE__ */ new Map(), series = /* @__PURE__ */ new Map();
+  const seen = /* @__PURE__ */ new Set();
+  let gstin = "";
+  if (!/^\d{4}-(0[1-9]|1[012])$/.test(month) || month < "2025-05")
+    issues.push(["Period", "Choose May 2025 or later"]);
+  try {
+    gstin = gst(db.settings.gst);
+    if (db.settings.tax !== "Regular") throw Error("Regular GST only");
+  } catch (e) {
+    issues.push(["Company", e.message]);
+  }
+  const docs = db.docs.filter(
+    (d) => ["Sale", "Sales return"].includes(d.kind) && d.date.slice(0, 7) === month
+  );
+  for (const d of docs) {
+    try {
+      const { seller, buyer, pos, lines } = check(d);
+      if (seller !== gstin)
+        throw Error("GSTIN differs from current registration");
+      if (seen.has(d.no)) throw Error("Duplicate document");
+      seen.add(d.no);
+      const credit = d.kind === "Sales return", sign = credit ? -1 : 1;
+      const large = !buyer && d.inter && d.total > 1e7;
+      if (credit) {
+        const source = db.docs.find(
+          (x) => x.kind === "Sale" && x.no === d.sourceNo
+        );
+        if (!source || source.date > d.date || source.person?.gst !== d.person?.gst || stateCode(source.place) !== pos)
+          throw Error("Review original invoice for credit note");
+        if (!buyer && source.inter && source.total > 1e7)
+          throw Error("B2CL credit note requires CDNUR review");
+      }
+      const section = buyer ? credit ? "CDNR" : "B2B" : large ? "B2CL" : "B2CS";
+      const rates = /* @__PURE__ */ new Map();
+      for (const l of lines) {
+        add(group(rates, l.rate, { rt: l.rate }), l);
+        const type = buyer ? "hsn_b2b" : "hsn_b2c", uqc = l.service ? "NA" : l.uqc;
+        const h = group(hsn, [type, l.hsn, l.rate, uqc].join("|"), {
+          type,
+          hsn_sc: String(l.hsn),
+          rt: l.rate,
+          uqc,
+          qty: 0,
+          val: 0
+        });
+        h.qty += l.service ? 0 : sign * Math.round(l.qty * 1e3);
+        h.val += sign * (l.net + l.tax);
+        add(h, l, sign);
+        if (section === "B2CS")
+          add(
+            group(b2cs, pos + "-" + l.rate, {
+              sply_ty: d.inter ? "INTER" : "INTRA",
+              ty: "OE",
+              pos,
+              rt: l.rate
+            }),
+            l,
+            sign
+          );
+      }
+      const itms = [...rates.values()].map((r, i) => ({
+        num: i + 1,
+        itm_det: rupees(r)
+      }));
+      const invoice = {
+        inum: d.no,
+        idt: day(d.date),
+        val: money(d.total),
+        itms
+      };
+      if (section === "B2B")
+        group(b2b, buyer, { ctin: buyer, inv: [] }).inv.push({
+          ...invoice,
+          pos,
+          rchrg: "N",
+          inv_typ: "R"
+        });
+      if (section === "CDNR")
+        group(cdnr, buyer, { ctin: buyer, nt: [] }).nt.push({
+          ntty: "C",
+          nt_num: d.no,
+          nt_dt: day(d.date),
+          val: invoice.val,
+          pos,
+          rchrg: "N",
+          inv_typ: "R",
+          itms
+        });
+      if (section === "B2CL")
+        group(b2cl, pos, { pos, inv: [] }).inv.push(invoice);
+      group(series, credit ? 5 : 1, []).push(d.no);
+      rows.push([
+        d.no,
+        section,
+        pos,
+        sign * d.net,
+        sign * d.tax,
+        sign * d.total
+      ]);
+    } catch (e) {
+      issues.push([d.no, e.message]);
+    }
+  }
+  const doc_det = [];
+  for (const [doc_num, numbers] of series) {
+    numbers.sort();
+    const docs2 = [];
+    for (const n of numbers) {
+      const prev = docs2.at(-1), match = n.match(/^(.*-)(\d+)$/);
+      if (prev && match && prev.to.startsWith(match[1]) && Number(prev.to.slice(match[1].length)) + 1 === Number(match[2])) {
+        prev.to = n;
+        prev.totnum++;
+        prev.net_issue++;
+      } else
+        docs2.push({
+          num: docs2.length + 1,
+          from: n,
+          to: n,
+          totnum: 1,
+          cancel: 0,
+          net_issue: 1
+        });
+    }
+    doc_det.push({ doc_num, docs: docs2 });
+  }
+  const payload = {
+    gstin,
+    fp: month.slice(5) + month.slice(0, 4),
+    doc_issue: { doc_det },
+    hsn: {}
+  };
+  for (const type of ["hsn_b2b", "hsn_b2c"]) {
+    const list = [...hsn.values()].filter((h) => h.type === type).map(({ type: type2, qty, ...h }, i) => ({
+      ...rupees(h),
+      qty: qty / 1e3,
+      num: i + 1
+    }));
+    if (list.length) payload.hsn[type] = list;
+  }
+  for (const [key2, map] of Object.entries({ b2b, cdnr, b2cl, b2cs }))
+    if (map.size) payload[key2] = [...map.values()].map(rupees);
+  if (!docs.length)
+    issues.push([
+      "Period",
+      "No outward invoices. Nil returns require separate review."
+    ]);
+  return { rows, issues, json: issues.length ? null : payload };
+}
+function supplyJSON(d, v, mode) {
+  if (d.kind !== "Sale") throw Error("Select a sales invoice");
+  const { seller, buyer, pos, lines } = check(d);
+  const text = (s, label, min = 1, max = 100) => {
+    const value = String(s || "").trim();
+    if (value.length < min || value.length > max)
+      throw Error("Check " + label + " (" + min + "\u2013" + max + " characters)");
+    return value;
+  };
+  function party(id, name, address, loc, pin, state) {
+    if (!/^[1-9]\d{5}$/.test(pin)) throw Error("Enter six-digit PIN codes");
+    return {
+      Gstin: id || "URP",
+      LglNm: text(name, "legal name", 3),
+      Addr1: text(address, "address", 3),
+      Loc: text(loc, "city", 3, 50),
+      Pin: Number(pin),
+      Stcd: state
+    };
+  }
+  const a = party(
+    seller,
+    d.settings.name,
+    v.fromAddress,
+    v.fromCity,
+    v.fromPin,
+    seller.slice(0, 2)
+  );
+  const b = party(
+    buyer,
+    d.person?.name || v.buyerName,
+    v.toAddress,
+    v.toCity,
+    v.toPin,
+    buyer ? buyer.slice(0, 2) : pos
+  );
+  if (b.Stcd !== pos)
+    throw Error(
+      "Different billing and shipping states require separate review"
+    );
+  let transport;
+  if (mode !== "E-invoice") {
+    if (!lines.some((l) => !l.service)) throw Error("No goods to transport");
+    if (!/^\d{1,4}$/.test(v.distance) || Number(v.distance) > 4e3)
+      throw Error("Check distance in km");
+    const vehicle = String(v.vehicle || "").toUpperCase().replace(/[ -]/g, "");
+    if (!/^[A-Z0-9]{4,15}$/.test(vehicle)) throw Error("Check vehicle number");
+    transport = {
+      TransMode: "1",
+      Distance: Number(v.distance),
+      VehNo: vehicle,
+      VehType: v.vehicleType === "O" ? "O" : "R"
+    };
+  }
+  if (mode === "E-way bill") {
+    if (lines.some((l) => String(l.hsn).startsWith("0")))
+      throw Error("Review leading zero HSN in the transport utility");
+    if (d.settings.irn && buyer)
+      throw Error("Use the IRP workflow for this invoice");
+    if (lines.some((l) => l.service))
+      throw Error("Separate goods and services for transport review");
+    return {
+      version: "1.0.0621",
+      billLists: [
+        {
+          userGstin: seller,
+          supplyType: "O",
+          subSupplyType: "1",
+          docType: "INV",
+          docNo: d.no,
+          docDate: day(d.date).replaceAll("-", "/"),
+          transactionType: 1,
+          fromGstin: seller,
+          fromTrdName: a.LglNm,
+          fromAddr1: a.Addr1,
+          fromPlace: a.Loc,
+          fromPincode: a.Pin,
+          fromStateCode: +a.Stcd,
+          actualFromStateCode: +a.Stcd,
+          toGstin: b.Gstin,
+          toTrdName: b.LglNm,
+          toAddr1: b.Addr1,
+          toPlace: b.Loc,
+          toPincode: b.Pin,
+          toStateCode: +b.Stcd,
+          actualToStateCode: +b.Stcd,
+          totalValue: money(d.net),
+          cgstValue: money(d.cgst),
+          sgstValue: money(d.sgst),
+          igstValue: money(d.igst),
+          cessValue: 0,
+          cessNonAdvolValue: 0,
+          otherValue: 0,
+          totInvValue: money(d.total),
+          transMode: 1,
+          transDistance: String(transport.Distance),
+          vehicleNo: transport.VehNo,
+          vehicleType: transport.VehType,
+          itemList: lines.map((l) => ({
+            productName: l.name,
+            productDesc: l.name,
+            hsnCode: +l.hsn,
+            quantity: l.qty,
+            qtyUnit: l.uqc,
+            taxableAmount: money(l.net),
+            cgstRate: d.inter ? 0 : l.rate / 2,
+            sgstRate: d.inter ? 0 : l.rate / 2,
+            igstRate: d.inter ? l.rate : 0,
+            cessRate: 0,
+            cessNonAdvol: 0
+          }))
+        }
+      ]
+    };
+  }
+  if (!buyer) throw Error("A registered B2B buyer is required");
+  const ItemList = lines.map((l, i) => {
+    const gross = d.settings.inclusive ? l.net : l.net + l.part;
+    return {
+      SlNo: String(i + 1),
+      PrdDesc: l.name,
+      IsServc: l.service ? "Y" : "N",
+      HsnCd: String(l.hsn),
+      Qty: l.qty,
+      Unit: l.uqc,
+      UnitPrice: +(money(gross) / l.qty).toFixed(3),
+      TotAmt: money(gross),
+      Discount: money(gross - l.net),
+      AssAmt: money(l.net),
+      GstRt: l.rate,
+      IgstAmt: money(l.igst),
+      CgstAmt: money(l.cgst),
+      SgstAmt: money(l.sgst),
+      TotItemVal: money(l.net + l.tax)
+    };
+  });
+  return [
+    {
+      Version: "1.1",
+      TranDtls: { TaxSch: "GST", SupTyp: "B2B", RegRev: "N", IgstOnIntra: "N" },
+      DocDtls: { Typ: "INV", No: d.no, Dt: day(d.date).replaceAll("-", "/") },
+      SellerDtls: a,
+      BuyerDtls: { ...b, Pos: pos },
+      ItemList,
+      ValDtls: {
+        AssVal: money(d.net),
+        CgstVal: money(d.cgst),
+        SgstVal: money(d.sgst),
+        IgstVal: money(d.igst),
+        TotInvVal: money(d.total)
+      },
+      ...transport ? { EwbDtls: transport } : {}
+    }
+  ];
+}
+
 // model.ts
 var date = (d = /* @__PURE__ */ new Date()) => new Date(+d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 var uid = () => crypto.randomUUID();
-var money = (v) => "\u20B9" + (v / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+var money2 = (v) => "\u20B9" + (v / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
 var paise = (v) => Math.round(+v * 100);
 var sum = (arr, fn) => arr.reduce((s, x) => s + fn(x), 0);
 var types = [
@@ -2426,6 +2854,13 @@ function production(x, items) {
   };
 }
 function post(db, x) {
+  return prepareDocument(db, x, false);
+}
+function irpPreview(db, x) {
+  if (x.kind !== "Sale") throw Error("Choose a sale");
+  return prepareDocument(db, x, true).docs[0];
+}
+function prepareDocument(db, x, previewOnly) {
   if (x.bankAccount && x.bankAccount !== "Bank" && !db.finance?.accounts?.some((a) => a.bank && a.name === x.bankAccount))
     throw Error("Unknown bank account");
   if (x.kind !== "KOT") openDate(db, x.date);
@@ -2455,7 +2890,7 @@ function post(db, x) {
   if (x.waste < 0 || !Number.isFinite(+x.discount))
     throw Error("Invalid amounts");
   if (!x.date) throw Error("Date required");
-  if (db.settings.irn && k === "Sale" && person?.gst)
+  if (!previewOnly && db.settings.irn && k === "Sale" && person?.gst)
     throw Error(
       "IRN required. Use a proforma and complete registration externally."
     );
@@ -2950,8 +3385,8 @@ function rupeeWords(amount) {
     if (n < 20) return small[n];
     if (n < 100)
       return tens[Math.floor(n / 10)] + (n % 10 ? " " + small[n % 10] : "");
-    const unit = n >= 1e7 ? 1e7 : n >= 1e5 ? 1e5 : n >= 1e3 ? 1e3 : 100;
-    return say(Math.floor(n / unit)) + " " + { 100: "Hundred", 1e3: "Thousand", 1e5: "Lakh", 1e7: "Crore" }[unit] + (n % unit ? " " + say(n % unit) : "");
+    const unit2 = n >= 1e7 ? 1e7 : n >= 1e5 ? 1e5 : n >= 1e3 ? 1e3 : 100;
+    return say(Math.floor(n / unit2)) + " " + { 100: "Hundred", 1e3: "Thousand", 1e5: "Lakh", 1e7: "Crore" }[unit2] + (n % unit2 ? " " + say(n % unit2) : "");
   }
   const r = Math.floor(amount / 100), p = amount % 100;
   return say(r) + (r === 1 ? " Rupee" : " Rupees") + (p ? " and " + say(p) + (p === 1 ? " Paisa" : " Paise") : "") + " Only";
@@ -3070,9 +3505,9 @@ function unassigned(i, site) {
     )
   );
 }
-function track(i, site, q, line, day, kind) {
+function track(i, site, q, line, day2, kind) {
   if (!i.tracking) {
-    if (i.expiry && i.expiry < day && ["Sale", "Production"].includes(kind) && q < 0)
+    if (i.expiry && i.expiry < day2 && ["Sale", "Production"].includes(kind) && q < 0)
       throw Error("Expired: " + i.name);
     return;
   }
@@ -3094,7 +3529,7 @@ function track(i, site, q, line, day, kind) {
     if (expiry) openDate({}, expiry);
     if (known && q > 0 && line.expiry && line.expiry !== expiry)
       throw Error("Expiry differs for " + code);
-    if (expiry && expiry < day && q < 0 && ["Sale", "Production"].includes(kind))
+    if (expiry && expiry < day2 && q < 0 && ["Sale", "Production"].includes(kind))
       throw Error("Expired: " + code);
     const qty = units((lot?.qty || 0) + (serial ? Math.sign(q) : q));
     if (qty < 0)
@@ -3436,7 +3871,7 @@ function quote(db, x) {
     if (!sale || !c || c.disabled || c.expiry && (c.expiry < x.date || c.expiry < date()) || couponUses(db, coupon) >= c.limit)
       throw Error("Coupon unavailable or expired");
     if (remaining - membership < c.min)
-      throw Error("Coupon minimum " + money(c.min));
+      throw Error("Coupon minimum " + money2(c.min));
     saving = Math.min(
       remaining - membership,
       c.percent ? Math.round((remaining - membership) * c.amount / 1e4) : c.amount
@@ -3703,7 +4138,7 @@ function jobAction(db, a, user, role) {
     throw Error("Manufacturing unavailable");
   const jobs = db.jobs || [], next = { ...db, rev: db.rev + 1 };
   const validQty = (q) => Number.isFinite(q) && q > 0 && units(q) === q && Number.isSafeInteger(Math.round(q * 1e3));
-  const check = (n) => {
+  const check2 = (n) => {
     if (!Number.isSafeInteger(n) || n < 0)
       throw Error("Check production costs");
     return n;
@@ -3743,7 +4178,7 @@ function jobAction(db, a, user, role) {
       qty: a.qty,
       waste: a.waste,
       parts: line.inputs,
-      estimate: check(line.materialCost),
+      estimate: check2(line.materialCost),
       finished: 0,
       rejected: 0,
       materials: 0,
@@ -3786,7 +4221,7 @@ function jobAction(db, a, user, role) {
     return { i, line };
   }
   function row(line, cost) {
-    check(cost);
+    check2(cost);
     lines.push({
       ...line,
       price: Math.round(cost / line.qty),
@@ -3794,7 +4229,7 @@ function jobAction(db, a, user, role) {
       tax: 0,
       part: 0
     });
-    value = check(value + cost);
+    value = check2(value + cost);
   }
   if (job.status === "Planned" && a.type === "cancel") {
     if (!note) throw Error("Enter cancellation reason");
@@ -3815,16 +4250,16 @@ function jobAction(db, a, user, role) {
     job.status = "In progress";
   } else if (job.status === "In progress" && a.type === "cost") {
     kind = "Production costs";
-    const labour = check(a.labour), overhead = check(a.overhead);
+    const labour = check2(a.labour), overhead = check2(a.overhead);
     if (!(labour + overhead) || !note) throw Error("Enter cost and reference");
     for (const [name, amount] of [
       ["Labour", labour],
       ["Overhead", overhead]
     ])
       if (amount) row({ name, qty: 1, unit: "job", rate: 0 }, amount);
-    job.labour = check(job.labour + labour);
-    job.overhead = check(job.overhead + overhead);
-    job.wip = check(job.wip + value);
+    job.labour = check2(job.labour + labour);
+    job.overhead = check2(job.overhead + overhead);
+    job.wip = check2(job.wip + value);
   } else if (job.status === "In progress" && a.type === "finish") {
     const left = units(job.qty - job.finished);
     if (!validQty(a.qty) || a.qty > left || !a.checked)
@@ -3835,7 +4270,7 @@ function jobAction(db, a, user, role) {
     const { i, line } = move(job.item, a.qty, a.tags);
     const cost = final ? job.wip : Math.round(job.wip * (a.qty / left));
     row(line, cost);
-    i.cost = check(
+    i.cost = check2(
       Math.round((units(i.stock - a.qty) * i.cost + cost) / i.stock)
     );
     job.wip -= value;
@@ -4123,8 +4558,10 @@ function fulfil(db, a, user, role) {
   giftBalance,
   groups,
   gstWorking,
+  gstr1,
   guardShift,
   guardTable,
+  irpPreview,
   jobAction,
   kitchenChanges,
   liquid,
@@ -4155,9 +4592,11 @@ function fulfil(db, a, user, role) {
   salesProgress,
   shiftAction,
   splitOrder,
+  stateCode,
   stockHistory,
   sum,
   supplierPrices,
+  supplyJSON,
   taxKeys,
   tenderTotals,
   tier,
