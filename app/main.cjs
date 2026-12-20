@@ -32,6 +32,15 @@ else
       db.exec(
         "CREATE TABLE IF NOT EXISTS books(id TEXT PRIMARY KEY,data TEXT);CREATE TABLE IF NOT EXISTS users(company TEXT,name TEXT,salt TEXT,hash TEXT,role TEXT,PRIMARY KEY(company,name));CREATE TABLE IF NOT EXISTS log(company TEXT,at TEXT,user TEXT,action TEXT)",
       );
+      if (
+        !db
+          .prepare("pragma table_info(users)")
+          .all()
+          .some((c) => c.name === "enabled")
+      )
+        db.exec(
+          "ALTER TABLE users ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1",
+        );
     } catch (error) {
       dialog.showErrorBox(
         "Omega Books · Data unavailable",
@@ -69,7 +78,11 @@ else
         dir,
         "daily-" + new Date().toISOString().slice(0, 10) + ".sqlite",
       );
-      if (!fs.existsSync(file)) backup(file);
+      if (!fs.existsSync(file)) {
+        const tmp = file + "." + crypto.randomUUID() + ".tmp";
+        backup(tmp);
+        fs.renameSync(tmp, file);
+      }
       for (const name of fs
         .readdirSync(dir)
         .filter((n) => /^daily-\d{4}-\d\d-\d\d\.sqlite$/.test(n))
@@ -79,18 +92,40 @@ else
     }
     function add(name, pw, level) {
       if (
-        !name ||
+        !name?.trim() ||
+        name !== name.trim() ||
+        !pw ||
         pw.length < 6 ||
         !["Owner", "Cashier", "Manager"].includes(level)
       )
         throw Error("Enter a name and at least six password characters");
       const salt = crypto.randomUUID();
-      db.prepare("insert into users values(?,?,?,?,?)").run(
+      db.prepare(
+        "insert into users(company,name,salt,hash,role) values(?,?,?,?,?)",
+      ).run(
         id,
         name,
         salt,
         crypto.scryptSync(pw, salt, 64).toString("hex"),
         level,
+      );
+    }
+    function password(name, pw) {
+      if (typeof pw !== "string" || pw.length < 6)
+        throw Error("Use at least six password characters");
+      const salt = crypto.randomUUID();
+      db.prepare(
+        "UPDATE users SET salt=?,hash=? WHERE company=? AND name=?",
+      ).run(salt, crypto.scryptSync(pw, salt, 64).toString("hex"), id, name);
+    }
+    function validPassword(record, pw) {
+      return (
+        !!record?.enabled &&
+        typeof pw === "string" &&
+        crypto.timingSafeEqual(
+          crypto.scryptSync(pw, record.salt, 64),
+          Buffer.from(record.hash, "hex"),
+        )
       );
     }
     function log(action) {
@@ -124,7 +159,8 @@ else
         role = null;
         id = a;
         user = b;
-        if (!id.trim()) throw Error("Company required");
+        if (!id.trim() || id === "+" || (d && !get() && id.trim() !== id))
+          throw Error("Company required");
         if (!get() && d) {
           transaction(() => {
             db.prepare("insert into books values(?,?)").run(
@@ -140,9 +176,10 @@ else
           const r = db
             .prepare("select * from users where company=? and name=?")
             .get(id, b);
-          if (!r || crypto.scryptSync(c, r.salt, 64).toString("hex") !== r.hash)
+          if (!validPassword(r, c))
             throw Error("Check your username and password");
           role = r.role;
+          log("Signed in");
         }
         return { data: get(), role, user };
       }
@@ -229,11 +266,69 @@ else
           );
         return;
       }
+      if (m === "password" && id !== "Demo") {
+        const record = db
+          .prepare("SELECT * FROM users WHERE company=? AND name=?")
+          .get(id, user);
+        if (!validPassword(record, a))
+          throw Error("Incorrect current password");
+        transaction(() => {
+          password(user, b);
+          log("Changed own password");
+        });
+        return;
+      }
       if (role !== "Owner") throw Error("Owner only");
       if (m === "location") return dir;
+      if (m === "members" && id !== "Demo")
+        return db
+          .prepare(
+            "SELECT name,role,enabled FROM users WHERE company=? ORDER BY name COLLATE NOCASE",
+          )
+          .all(id);
+      if (m === "access" && id !== "Demo") {
+        const row = db
+          .prepare("SELECT role FROM users WHERE company=? AND name=?")
+          .get(id, a);
+        if (
+          !row ||
+          row.role === "Owner" ||
+          !["Cashier", "Manager"].includes(b) ||
+          typeof c !== "boolean"
+        )
+          throw Error("Choose a staff account and role");
+        transaction(() => {
+          db.prepare(
+            "UPDATE users SET enabled=?,role=? WHERE company=? AND name=?",
+          ).run(+c, b, id, a);
+          if (d) password(a, d);
+          log(
+            "Updated " +
+              a +
+              " · " +
+              b +
+              " · " +
+              (c ? "enabled" : "disabled") +
+              (d ? " · password reset" : ""),
+          );
+        });
+        return;
+      }
       if (m === "staff" && id !== "Demo") {
-        add(a, b, c);
-        log("Added " + a);
+        if (!["Manager", "Cashier"].includes(c))
+          throw Error("Select Cashier or Manager");
+        if (
+          db
+            .prepare(
+              "SELECT 1 FROM users WHERE company=? AND name=? COLLATE NOCASE",
+            )
+            .get(id, a)
+        )
+          throw Error("Username already exists");
+        transaction(() => {
+          add(a, b, c);
+          log("Added " + a + " · " + c);
+        });
         return;
       }
       if (m === "log")
@@ -246,7 +341,20 @@ else
         let file = dialog.showSaveDialogSync(w, {
           defaultPath: id + "-" + Date.now() + ".json",
         });
-        if (file) fs.writeFileSync(file, JSON.stringify(get()));
+        if (file) {
+          if (!file.toLowerCase().endsWith(".json")) file += ".json";
+          const content = JSON.stringify({
+            ...get(),
+            backupCompany: id,
+            backupTime: new Date().toISOString(),
+          });
+          const tmp = file + "." + crypto.randomUUID() + ".tmp";
+          fs.writeFileSync(tmp, content, { flag: "wx" });
+          if (fs.readFileSync(tmp, "utf8") !== content)
+            throw Error("Backup verification failed");
+          fs.renameSync(tmp, file);
+          log("Exported company backup");
+        }
         return !!file;
       }
       if (m === "restore") {
@@ -261,9 +369,50 @@ else
           !["items", "docs", "parties", "held"].every((k) =>
             Array.isArray(x[k]),
           ) ||
-          x.settings.name !== get().settings.name
+          (x.backupCompany !== undefined
+            ? x.backupCompany !== id
+            : x.settings.name !== get().settings.name) ||
+          x.items.some(
+            (i) =>
+              !i?.id ||
+              !i.name ||
+              !Number.isFinite(i.stock) ||
+              !Number.isSafeInteger(i.price),
+          ) ||
+          x.parties.some((p) => !p?.id || !p.name) ||
+          x.docs.some(
+            (d) =>
+              !d?.id ||
+              !d.no ||
+              !d.settings ||
+              !Number.isSafeInteger(d.total) ||
+              !Array.isArray(d.lines),
+          ) ||
+          x.held.some((h) => !h?.id || !Array.isArray(h.lines)) ||
+          new Set(x.docs.map((d) => d.no)).size !== x.docs.length
         )
           throw Error("Select a matching company backup");
+        if (
+          dialog.showMessageBoxSync(w, {
+            type: "warning",
+            buttons: ["Cancel", "Restore"],
+            defaultId: 0,
+            cancelId: 0,
+            message: "Replace " + id + " with this backup?",
+            detail:
+              x.docs.length +
+              " documents · " +
+              x.items.length +
+              " items · " +
+              x.parties.length +
+              " parties" +
+              (x.backupTime ? "\n" + x.backupTime : "") +
+              "\nA safety copy will be saved first.",
+          }) !== 1
+        )
+          return;
+        delete x.backupCompany;
+        delete x.backupTime;
         backup(path.join(dir, "before-" + Date.now() + ".sqlite"));
         x.rev = get().rev + 1;
         transaction(() => {

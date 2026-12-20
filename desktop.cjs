@@ -31,6 +31,14 @@ const { _electron } = require("playwright-core"),
     await p.click("#submit");
     await p.waitForTimeout(250);
     await p.waitForSelector('.company:has-text("Acme")');
+    assert.equal(
+      await p.locator('aside button:has-text("Restaurant")').count(),
+      0,
+    );
+    await p.click('aside button:has-text("Settings")');
+    await p.getByLabel("Restaurant module").check();
+    await p.click("#submit");
+    await p.waitForSelector('aside button:has-text("Restaurant")');
     await p.click('aside button:has-text("Inventory")');
     await p.click("header .primary");
     await p.locator("dialog input").first().fill("Test");
@@ -75,11 +83,20 @@ const { _electron } = require("playwright-core"),
     await app.evaluate(({ dialog }, f) => {
       dialog.showSaveDialogSync = () => f;
       dialog.showOpenDialogSync = () => [f];
+      dialog.showMessageBoxSync = () => 1;
     }, file);
     const call = (...args) => p.evaluate((a) => window.desk(...a), args);
     assert.equal(await call("backup"), true);
     assert.equal(JSON.parse(fs.readFileSync(file)).docs[0].total, 11800);
     await call("staff", "Clerk", "testing77", "Cashier");
+    await assert.rejects(call("staff", "Other", "testing77", "Owner"));
+    await call("access", "Clerk", "Manager", false);
+    await assert.rejects(call("open", "Acme", "Clerk", "testing77"));
+    await call("open", "Acme", "Owner", "secret77");
+    await call("access", "Clerk", "Cashier", true, "changed123");
+    await assert.rejects(call("open", "Acme", "Clerk", "testing77"));
+    await call("open", "Acme", "Clerk", "changed123");
+    await call("password", "changed123", "testing77");
     await assert.rejects(call("open", "Acme", "Clerk", "wrong"));
     const clerk = await call("open", "Acme", "Clerk", "testing77");
     assert.equal(clerk.role, "Cashier");
@@ -89,6 +106,13 @@ const { _electron } = require("playwright-core"),
     );
     await call("open", "Acme", "Owner", "secret77");
     await call("save", { ...data, rev: data.rev + 1, items: [] }, "Inventory");
+    const original = fs.readFileSync(file, "utf8");
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ ...JSON.parse(original), backupCompany: "Wrong" }),
+    );
+    await assert.rejects(call("restore"));
+    fs.writeFileSync(file, original);
     const restored = await call("restore");
     assert.equal(restored.items[0].stock, 9);
     assert.equal((await call("log"))[0].action, "Restored");

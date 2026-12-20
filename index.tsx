@@ -227,6 +227,7 @@ function App() {
     [compact, Z] = state(localStorage.density === "compact"),
     [bindings, Y] = state(JSON.parse(localStorage.shortcuts || "{}"));
   const [location, setLocation] = state("");
+  const [username, setUsername] = state("");
   const [demo, setDemo] = state(false);
   const [db, D] = state<any>(),
     [page, P] = state("Overview"),
@@ -264,10 +265,25 @@ function App() {
       create || id === "Demo"
         ? fresh(id === "Demo" ? "Orbit Electronics" : id, id === "Demo")
         : undefined;
+    if (create) {
+      const industry = v.industry || "Retail";
+      data.settings = {
+        ...data.settings,
+        industry,
+        state: v.state?.trim() || "",
+        tax: v.tax || "Regular",
+        gst: v.gst?.trim().toUpperCase() || "",
+        paper: v.paper || (industry === "Restaurant" ? "80 mm" : "A4"),
+        restaurant: industry === "Restaurant",
+        manufacturing: industry === "Manufacturer",
+      };
+    }
     if (desk) {
       let r = await desk("open", id, user, pw, data);
       data = r.data;
       R(r.role);
+      setUsername(r.user);
+      V({});
       setLocation(r.role === "Owner" ? await desk("location") : "");
       desk("printers").then(J).catch(flash);
     } else data = JSON.parse(localStorage.books || "null") || data;
@@ -282,9 +298,19 @@ function App() {
     F({ from: "", to: "" });
   }
   async function login() {
+    if (
+      db &&
+      (x.lines.length || x.amount) &&
+      !confirm(
+        "Sign out and discard the active draft? Use F6 first to hold it.",
+      )
+    )
+      return;
     let list = desk ? await desk("list") : [];
     C(list);
     D(null);
+    G({});
+    X(blank());
     V({ company: list.find((i) => i !== "Demo") || "Demo", user: "Owner" });
     B("Company");
   }
@@ -315,6 +341,19 @@ function App() {
     docs = db?.docs || [],
     parties = db?.parties || [],
     owner = role === "Owner";
+  const visiblePage = (p) =>
+    !(
+      (p === "Manufacturing" && s.manufacturing === false) ||
+      (p === "Restaurant" && s.restaurant === false) ||
+      (role === "Cashier" &&
+        ["Manufacturing", "Expenses", "Purchases", "Payments"].includes(p))
+    );
+  const allowedKind = (k) =>
+    !(
+      (k === "Production" && s.manufacturing === false) ||
+      (k === "KOT" && s.restaurant === false) ||
+      (role === "Cashier" && !["Sale", "Quotation", "KOT"].includes(k))
+    );
   const focus = (id) =>
     setTimeout(() => {
       $(id)?.focus();
@@ -325,6 +364,7 @@ function App() {
     B(name);
   }
   function go(p) {
+    if (!visiblePage(p)) return flash("Module unavailable");
     more(100);
     L([...history, page]);
     P(p);
@@ -333,9 +373,15 @@ function App() {
     A("All");
     S(0);
     if (p === pos) focus("#search");
-    if (p === "Settings") G({ ...s });
+    if (p === "Settings")
+      G({
+        ...s,
+        manufacturing: s.manufacturing !== false,
+        restaurant: s.restaurant !== false,
+      });
   }
   function start(k = "Sale", t = "") {
+    if (!allowedKind(k)) return flash("Document unavailable");
     if (
       (x.lines.length || x.amount) &&
       !confirm("Replace current draft? Hold it first to keep it.")
@@ -357,6 +403,8 @@ function App() {
       bom: [],
     },
   ) {
+    if (role === "Cashier")
+      return flash("Managers and owners can edit inventory");
     modal("Item", {
       ...i,
       sell: i.price / 100,
@@ -365,6 +413,8 @@ function App() {
     });
   }
   function editParty(i: any = { id: uid(), type: "Customer" }) {
+    if (role === "Cashier")
+      return flash("Managers and owners can edit parties");
     modal("Party", i);
   }
   function preview(d) {
@@ -478,8 +528,12 @@ function App() {
   const commands =
     popup === "Search"
       ? [
-          ...pages.map((name) => ({ name, fn: () => go(name) })),
-          ...types.map((k) => ({ name: "New " + k, fn: () => start(k) })),
+          ...pages
+            .filter(visiblePage)
+            .map((name) => ({ name, fn: () => go(name) })),
+          ...types
+            .filter(allowedKind)
+            .map((k) => ({ name: "New " + k, fn: () => start(k) })),
           { name: "Print last bill", fn: () => docs[0] && preview(docs[0]) },
           ...items.map((i) => ({
             ...i,
@@ -1185,7 +1239,7 @@ function App() {
         <article>
           <div className="row">
             <select value={x.kind} onChange={(e) => start(e.target.value)}>
-              {types.map((k) => (
+              {types.filter(allowedKind).map((k) => (
                 <option key={k}>{k}</option>
               ))}
             </select>
@@ -1267,7 +1321,7 @@ function App() {
               </div>
             </>
           )}
-          {x.kind === "Sale" && (
+          {x.kind === "Sale" && allowedKind("KOT") && (
             <button onClick={kitchen}>
               <I.Utensils />
               Kitchen ticket & hold
@@ -1350,7 +1404,7 @@ function App() {
           ]}
         />
         <div className="tabs">
-          {map[page]?.map((k) => (
+          {map[page]?.filter(allowedKind).map((k) => (
             <button key={k} onClick={() => start(k)}>
               + {k}
             </button>
@@ -1415,12 +1469,31 @@ function App() {
       </article>
     );
   }
+  async function staffList() {
+    modal("Staff accounts", { members: await desk("members") });
+  }
   function settings() {
     let v = prefs,
       V = G;
     let devices = [["", "Ask each time"], ...printers.map((n) => [n, n])];
     return (
       <article>
+        {desk && (
+          <>
+            <h3>Account</h3>
+            <div className="tabs">
+              <b>
+                {demo ? "Demo" : username} · {role}
+              </b>
+              {!demo && (
+                <button onClick={() => modal("Change password")}>
+                  Change password
+                </button>
+              )}
+              <button onClick={login}>Sign out or switch company</button>
+            </div>
+          </>
+        )}
         <h3>Appearance</h3>
         <div className="tabs">
           <button
@@ -1472,6 +1545,8 @@ function App() {
                       "Wholesale",
                     ],
                   ],
+                  ["manufacturing", "Manufacturing module", "checkbox"],
+                  ["restaurant", "Restaurant module", "checkbox"],
                   ["address", "Address"],
                   ["state", "State"],
                   ["gst", "GSTIN"],
@@ -1516,9 +1591,9 @@ function App() {
                 <h3>Security & data</h3>
                 <p>Company records and daily backups · {location}</p>
                 <div className="tabs">
-                  <button onClick={() => modal("Staff", { role: "Cashier" })}>
-                    Add staff
-                  </button>
+                  {!demo && (
+                    <button onClick={() => run(staffList)}>Manage staff</button>
+                  )}
                   <button
                     onClick={() =>
                       run(async () =>
@@ -1540,9 +1615,7 @@ function App() {
                   <button
                     onClick={() =>
                       run(async () => {
-                        if (
-                          confirm("Replace current company data from a backup?")
-                        ) {
+                        {
                           let n = await desk("restore");
                           if (n) {
                             D(n);
@@ -1574,14 +1647,27 @@ function App() {
         throw Error("Choose a unique company name");
       if (popup === "Company")
         return open(
-          v.company === "+" ? v.name : v.company,
+          v.company === "+" ? v.name.trim() : v.company,
           v.user,
           v.password || "",
           v.company === "+",
         );
-      if (popup === "Staff") {
-        await desk("staff", v.name, v.password, v.role);
+      if (popup === "Change password") {
+        if (v.next !== v.repeat) throw Error("New passwords do not match");
+        await desk("password", v.current, v.next);
+        V({});
         B("");
+        flash("Password changed");
+        return;
+      }
+      if (popup === "Edit staff") {
+        await desk("access", v.name, v.role, !!v.enabled, v.password);
+        await staffList();
+        return;
+      }
+      if (popup === "Staff") {
+        await desk("staff", v.name.trim(), v.password, v.role);
+        await staffList();
         return;
       }
       if (popup === "Item") {
@@ -1654,6 +1740,34 @@ function App() {
               v[0],
             ])}
           />
+        </>
+      );
+    if (popup === "Staff accounts")
+      return (
+        <>
+          <p>
+            Managers maintain operating records. Cashiers can bill, hold orders
+            and create quotations. Both can view reports.
+          </p>
+          <button
+            className="primary"
+            onClick={() => modal("Staff", { role: "Cashier" })}
+          >
+            Add staff
+          </button>
+          {v.members.map((m) => (
+            <button
+              disabled={m.role === "Owner"}
+              className="result"
+              key={m.name}
+              onClick={() => modal("Edit staff", m)}
+            >
+              <b>{m.name}</b>
+              <span>
+                {m.role} · {m.enabled ? "Active" : "Disabled"}
+              </span>
+            </button>
+          ))}
         </>
       );
     if (popup === "Audit")
@@ -1756,7 +1870,32 @@ function App() {
                 ],
               ],
               ...(v.company === "+"
-                ? [["name", "Company name", "text", required]]
+                ? [
+                    ["name", "Company name", "text", required],
+                    [
+                      "industry",
+                      "Business type",
+                      [
+                        "Retail",
+                        "Restaurant",
+                        "Manufacturer",
+                        "Services",
+                        "Wholesale",
+                      ],
+                    ],
+                    ["state", "Home state"],
+                    [
+                      "tax",
+                      "Tax scheme",
+                      ["Regular", "Composition", "Non-GST"],
+                    ],
+                    ["gst", "GSTIN"],
+                    [
+                      "paper",
+                      "Default paper",
+                      [["", "Industry default"], ...papers.map((p) => [p, p])],
+                    ],
+                  ]
                 : []),
               ...(v.company !== "Demo"
                 ? [
@@ -1771,6 +1910,39 @@ function App() {
                 : []),
             ]}
           />
+        ) : popup === "Change password" ? (
+          <Form
+            v={v}
+            set={V}
+            fields={[
+              ["current", "Current password", "password", required],
+              [
+                "next",
+                "New password",
+                "password",
+                { ...required, minLength: 6 },
+              ],
+              ["repeat", "Repeat password", "password", required],
+            ]}
+          />
+        ) : popup === "Edit staff" ? (
+          <>
+            <h3>{v.name}</h3>
+            <Form
+              v={v}
+              set={V}
+              fields={[
+                ["role", "Role", ["Cashier", "Manager"]],
+                ["enabled", "Access enabled", "checkbox"],
+                [
+                  "password",
+                  "Reset password (optional)",
+                  "password",
+                  { minLength: 6 },
+                ],
+              ]}
+            />
+          </>
         ) : popup === "Staff" ? (
           <Form
             v={v}
@@ -1867,7 +2039,11 @@ function App() {
           </>
         )}
         <button id="submit" className="primary">
-          {popup === "Company" ? "Open company" : "Save"}
+          {popup === "Company"
+            ? v.company === "+"
+              ? "Create company"
+              : "Open company"
+            : "Save"}
         </button>
       </form>
     );
@@ -1884,14 +2060,16 @@ function App() {
               <b>Omega Books</b>
             </div>
             {pages.map((p, i) => {
+              if (!visiblePage(p)) return null;
               const Icon = icons[p];
               return (
                 <React.Fragment key={p}>
-                  {[2, 8, 10].includes(i) && (
+                  {([2, 10].includes(i) ||
+                    i === (visiblePage("Manufacturing") ? 8 : 9)) && (
                     <small>
                       {i === 2
                         ? "Business"
-                        : i === 8
+                        : i === 8 || i === 9
                           ? "Operations"
                           : "Insights"}
                     </small>
