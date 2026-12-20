@@ -162,9 +162,8 @@ for (const mode of [
   });
 test("Direct NIC timeout is retained, reissue blocked and confirmed sale posted once", async () => {
   const db = new DatabaseSync(":memory:");
-  db.exec(
-    "create table books(id text,data text);insert into books values('company','')",
-  );
+  const store = require("./app/store.cjs")(db);
+  store.atomic(() => store.write("company", null, books));
   const root = fs.mkdtempSync("/tmp/nic-test-");
   fs.writeFileSync(root + "/key.pem", key);
   let attempts = 0;
@@ -180,7 +179,8 @@ test("Direct NIC timeout is retained, reissue blocked and confirmed sale posted 
       showOpenDialogSync: () => [root + "/key.pem"],
       showMessageBoxSync: () => 1,
     },
-    transaction: (f) => f(),
+    store,
+    transaction: store.atomic,
     log: () => {},
     daily: () => {},
     issue: async (c, g, m, p, reserve) => {

@@ -12,6 +12,7 @@ const {
 function install({
   issue = generate,
   db,
+  store,
   dialog,
   w,
   storage,
@@ -21,7 +22,7 @@ function install({
   daily,
 }) {
   db.exec(
-    "create table if not exists nic_requests(company text,ref text,number text,draft integer,result text,primary key(company,ref))",
+    "create table if not exists nic_requests(company text,ref text,number text,draft integer,result text,primary key(company,ref));CREATE INDEX IF NOT EXISTS pending_drafts ON nic_requests(company,number) WHERE draft=1 AND result IS NULL",
   );
   const pending = (company) =>
     db
@@ -232,10 +233,7 @@ function install({
         db.prepare(
           "update nic_requests set result=? where company=? and ref=?",
         ).run(JSON.stringify(result), company, ref);
-        db.prepare("update books set data=? where id=?").run(
-          JSON.stringify(state),
-          company,
-        );
+        store.write(company, books, state);
         log("NIC issued · " + ref + " · " + (result.irn || result.eway));
       });
       return {

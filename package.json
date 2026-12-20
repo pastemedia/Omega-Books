@@ -1,11 +1,11 @@
 {
   "name": "omega-books",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "description": "",
   "main": "index.js",
   "scripts": {
     "benchmark": "node benchmark.cjs",
-    "test": "node --test model.test.cjs finance.test.cjs nic.test.cjs",
+    "test": "node --test model.test.cjs finance.test.cjs nic.test.cjs store.test.cjs",
     "build": "esbuild index.tsx --bundle --outfile=app/ui.js --loader:.woff2=file --minify && esbuild model.ts --platform=node --bundle --outfile=app/logic.cjs",
     "check": "tsc --ignoreConfig --noEmit --jsx react --target es2022 --moduleResolution bundler --module esnext --skipLibCheck --strict false index.tsx assets.d.ts"
   },

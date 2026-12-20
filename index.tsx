@@ -696,8 +696,7 @@ function App() {
       guardTable(db, x);
       if (x.kind === "Sale" && x.sent?.length && kitchenChanges(x).length)
         throw Error("Send the kitchen changes before checkout");
-      let next = post(db, x);
-      await save(next, x.kind, () => {
+      const finish = (next) => {
         if (x.kind === "Sale" && showBill) receipt(next.docs[0]);
         X(blank());
         Q("");
@@ -705,7 +704,35 @@ function App() {
         B("");
         if (print) preview(next.docs[0]);
         else focus("#search");
-      });
+      };
+      if (desk && x.kind === "Sale") {
+        if (busy.current) return;
+        busy.current = true;
+        try {
+          const {
+            rev,
+            doc,
+            items: changes,
+          } = await desk("checkout", db.rev, x);
+          const items = db.items.slice();
+          for (const [i, row] of changes) items[i] = row;
+          const next = {
+            ...db,
+            rev,
+            items,
+            docs: [doc, ...db.docs],
+            held: db.held.filter((h) => h.id !== doc.id),
+          };
+          D(next);
+          finish(next);
+          flash("Saved · Sale");
+        } finally {
+          busy.current = false;
+        }
+      } else {
+        const next = post(db, x);
+        await save(next, x.kind, () => finish(next));
+      }
     });
   }
   function transact(type, options: any = {}, order = x) {

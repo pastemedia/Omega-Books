@@ -23,7 +23,7 @@ const { app, BrowserWindow, ipcMain, dialog } = require("electron"),
 if (!app.requestSingleInstanceLock()) app.quit();
 else
   app.whenReady().then(() => {
-    let dir, db;
+    let dir, db, store;
     try {
       dir = app.isPackaged
         ? require("./storage.cjs")(path.dirname(process.execPath))
@@ -33,7 +33,7 @@ else
         .prepare("PRAGMA application_id")
         .get().application_id;
       if (
-        (signature && signature !== 1330463298) ||
+        (signature && signature !== 1330463298 && signature !== 1330463299) ||
         (!signature &&
           db
             .prepare(
@@ -43,10 +43,10 @@ else
           !db.prepare("select 1 from sqlite_master where name='books'").get())
       )
         throw Error("Not an Omega Books database");
-      db.exec("PRAGMA application_id=1330463298");
+      store = require("./store.cjs")(db, dir);
 
       db.exec(
-        "CREATE TABLE IF NOT EXISTS books(id TEXT PRIMARY KEY,data TEXT);CREATE TABLE IF NOT EXISTS users(company TEXT,name TEXT,salt TEXT,hash TEXT,role TEXT,PRIMARY KEY(company,name));CREATE TABLE IF NOT EXISTS log(company TEXT,at TEXT,user TEXT,action TEXT)",
+        "CREATE TABLE IF NOT EXISTS users(company TEXT,name TEXT,salt TEXT,hash TEXT,role TEXT,PRIMARY KEY(company,name));CREATE TABLE IF NOT EXISTS log(company TEXT,at TEXT,user TEXT,action TEXT);CREATE INDEX IF NOT EXISTS company_log ON log(company)",
       );
       if (
         !db
@@ -89,10 +89,7 @@ else
     w.on("closed", endDisplay);
     w.webContents.on("render-process-gone", endDisplay);
     w.webContents.on("did-start-loading", endDisplay);
-    const get = () =>
-      JSON.parse(
-        db.prepare("select data from books where id=?").get(id)?.data || "null",
-      );
+    const get = () => store.read(id);
     function backup(file) {
       db.prepare("vacuum into ?").run(file);
     }
@@ -175,9 +172,7 @@ else
         try {
           const dest = folder(r.company);
           fs.mkdirSync(dest, { recursive: true });
-          const current = JSON.parse(
-            db.prepare("select data from books where id=?").get(r.company).data,
-          );
+          const current = store.read(r.company);
           exportCompany(
             path.join(dest, "snapshot-" + now + ".json"),
             r.company,
@@ -266,32 +261,31 @@ else
       );
     }
     function transaction(fn) {
-      db.exec("begin immediate");
-      try {
-        fn();
+      return store.atomic(() => {
+        const result = fn();
         if (id) {
-          const reserved = db
-            .prepare(
-              "select number from nic_requests where company=? and draft=1 and result is null",
-            )
-            .all(id);
           if (
-            reserved.length &&
-            get()?.docs.some((d) => reserved.some((r) => r.number === d.no))
+            db
+              .prepare(
+                `SELECT 1 FROM nic_requests n
+            WHERE n.company=? AND n.draft=1 AND n.result IS NULL
+              AND EXISTS (SELECT 1 FROM records r WHERE r.company=n.company
+                AND r.section='docs' AND json_extract(r.data,'$.no')=n.number)
+            LIMIT 1`,
+              )
+              .get(id)
           )
             throw Error("Sale number awaiting NIC reconciliation");
         }
-        db.exec("commit");
-      } catch (e) {
-        db.exec("rollback");
-        throw e;
-      }
+        return result;
+      });
     }
     let nicBusy = false;
     const nic = require("./nic-desk.cjs")({
       db,
       dialog,
       w,
+      store,
       storage: require("electron").safeStorage,
       root: app.getPath("userData"),
       log,
@@ -327,10 +321,7 @@ else
           throw Error("Company required");
         if (!get() && d) {
           transaction(() => {
-            db.prepare("insert into books values(?,?)").run(
-              id,
-              JSON.stringify(d),
-            );
+            store.write(id, null, d);
             if (id !== "Demo") add(b, c, "Owner");
             log("Created");
           });
@@ -388,10 +379,7 @@ else
         const data = fulfil(old, b, user, role);
         daily();
         transaction(() => {
-          db.prepare("update books set data=? where id=?").run(
-            JSON.stringify(data),
-            id,
-          );
+          store.write(id, old, data);
           log("Fulfilment · " + b.type + " · " + b.id);
         });
         return data;
@@ -402,10 +390,7 @@ else
         const data = jobAction(old, b, user, role);
         daily();
         transaction(() => {
-          db.prepare("update books set data=? where id=?").run(
-            JSON.stringify(data),
-            id,
-          );
+          store.write(id, old, data);
           log("Production · " + b.type + " · " + (b.id || b.item));
         });
         return data;
@@ -416,10 +401,7 @@ else
         const data = buyingAction(old, b, user, role);
         daily();
         transaction(() => {
-          db.prepare("update books set data=? where id=?").run(
-            JSON.stringify(data),
-            id,
-          );
+          store.write(id, old, data);
           log("Procurement · " + b.type + " · " + (b.id || b.item));
         });
         return data;
@@ -431,10 +413,7 @@ else
         const data = rewardAction(old, b, user);
         daily();
         transaction(() => {
-          db.prepare("update books set data=? where id=?").run(
-            JSON.stringify(data),
-            id,
-          );
+          store.write(id, old, data);
           log("Rewards · " + b.type + " · " + (b.party || b.code));
         });
         return data;
@@ -445,10 +424,7 @@ else
         const data = shiftAction(old, b, user, role);
         daily();
         transaction(() => {
-          db.prepare("update books set data=? where id=?").run(
-            JSON.stringify(data),
-            id,
-          );
+          store.write(id, old, data);
           log(
             "Shift " +
               data.shifts[0].no +
@@ -470,10 +446,7 @@ else
         )(old, b, user);
         daily();
         transaction(() => {
-          db.prepare("update books set data=? where id=?").run(
-            JSON.stringify(data),
-            id,
-          );
+          store.write(id, old, data);
           log(audit);
         });
         return data;
@@ -491,10 +464,7 @@ else
         next.rev = old.rev + 1;
         daily();
         transaction(() => {
-          db.prepare("update books set data=? where id=?").run(
-            JSON.stringify(next),
-            id,
-          );
+          store.write(id, old, next);
           log(
             [
               b.type,
@@ -509,6 +479,22 @@ else
           );
         });
         return next;
+      }
+      if (m === "checkout") {
+        const old = get();
+        if (a !== old.rev) throw Error("Stale data. Reopen company.");
+        if (b.kind !== "Sale") throw Error("Expected sale");
+        guardShift(old, user, "Sale");
+        guardTable(old, b);
+        const next = post(old, b);
+        voucher(next.docs[0]);
+        next.rev = old.rev + 1;
+        daily();
+        return transaction(() => {
+          const delta = store.checkout(id, old, next);
+          log("Sale " + delta.doc.no);
+          return delta;
+        });
       }
       if (m === "save") {
         const old = get();
@@ -616,10 +602,7 @@ else
         if (b === "Hold" && a.held[0]) guardTable(old, a.held[0]);
         daily();
         transaction(() => {
-          db.prepare("update books set data=? where id=?").run(
-            JSON.stringify(a),
-            id,
-          );
+          store.write(id, old, a);
           log(
             b === "Distribution"
               ? b + " " + c.type + " " + (c.item || c.name)
@@ -821,12 +804,10 @@ else
         delete x.backupCompany;
         delete x.backupTime;
         backup(path.join(dir, "before-" + Date.now() + ".sqlite"));
-        x.rev = get().rev + 1;
+        const old = get();
+        x.rev = old.rev + 1;
         transaction(() => {
-          db.prepare("update books set data=? where id=?").run(
-            JSON.stringify(x),
-            id,
-          );
+          store.write(id, old, x, true);
           log("Restored");
         });
         return x;
