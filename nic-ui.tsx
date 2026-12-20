@@ -52,7 +52,9 @@ export function NIC({ nic, d, mode, v, Form, saved, setup = false }: any) {
       B(false);
     }
   }
-  const issued = operation.startsWith("E-way") ? saved?.eway : saved?.irn;
+  const issued = operation.startsWith("E-way")
+    ? saved?.eway
+    : saved?.irn || (operation === "E-invoice + transport" && saved?.eway);
   return (
     <article style={{ marginBlock: 14, overflowWrap: "anywhere" }}>
       <h3>

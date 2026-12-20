@@ -1,4 +1,8 @@
-# Omega Books 2.7 · offline Windows billing preview
+# Omega Books 2.8 · offline Windows billing preview
+
+## Phase 20 · Performance and data integrity
+
+Back up before updating. See [the audit report](AUDIT.md) for results, remaining risks and benchmark instructions. This release strengthens numbering, backup validation, NIC duplicate checks and PDF saving. Bank statements should use either signed Amount or separate Debit and Credit columns.
 
 ## Phase 19 · GSTR-1 reference format
 
@@ -194,7 +198,7 @@ Settle or review held orders before upgrading. Older orders lack kitchen change 
 
 ## Start here
 
-Run Omega-Books-2.7-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
+Run Omega-Books-2.8-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
 
 Try Orbit Electronics in Demo. Click the company name at the bottom left, choose Create new company, enter a unique name and owner credentials. Keep your password safe. Each company has a separate set of records within one local SQLite file. Anyone with access to the Windows profile may be able to read these files. Use a protected Windows account and encrypted disk. Demo is open to all users.
 

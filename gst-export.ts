@@ -157,6 +157,10 @@ export function gstr1(db, month, format = "GST3.2.4", classifications = {}) {
     (d) =>
       ["Sale", "Sales return"].includes(d.kind) && d.date.slice(0, 7) === month,
   );
+  const originals = new Map<string, any>();
+  if (docs.some((d) => d.kind === "Sales return"))
+    for (const sale of db.docs)
+      if (sale.kind === "Sale") originals.set(sale.no, sale);
   for (const d of docs) {
     try {
       const review = sample ? classifications[d.id] : undefined;
@@ -176,9 +180,7 @@ export function gstr1(db, month, format = "GST3.2.4", classifications = {}) {
         sign = credit ? -1 : 1;
       const large = !buyer && d.inter && d.total > 10000000;
       if (credit) {
-        const source = db.docs.find(
-          (x) => x.kind === "Sale" && x.no === d.sourceNo,
-        );
+        const source = originals.get(d.sourceNo);
         if (
           !source ||
           source.date > d.date ||

@@ -836,3 +836,82 @@ test("GST3.2.4 uses classified supplies and operator summaries without duplicati
   assert.equal(previous.b2cs[0].ty, "OE");
   assert.equal(previous.version, undefined);
 });
+
+test("Backup verification rejects unmatched, reversed or excessive bank allocations", () => {
+  let b = runBank(company(), "transfer", {
+    from: "UPI",
+    to: "Bank",
+    amount: 10000,
+    note: "Settlement",
+  });
+  b = runBank(b, "import", {
+    raw: "Date,Reference,Amount\n01/03/2025,A123,100",
+    file: "s.csv",
+  });
+  const r = bankLogic.bankReport(b, "Bank");
+  b = runBank(b, "match", {
+    row: r.statement[0].id,
+    entry: r.ledger[0].id,
+    amount: 7500,
+  });
+  validateFinance(b);
+  for (const patch of [
+    { entry: "missing" },
+    { amount: -100 },
+    { amount: 10001 },
+    { row: "missing" },
+  ]) {
+    const copy = structuredClone(b);
+    Object.assign(copy.finance.banking.matches[0], patch);
+    assert.throws(() => validateFinance(copy), /bank allocation/);
+  }
+  assert.throws(
+    () =>
+      bankLogic.parseStatement(
+        "Date,Reference,Amount,Debit\n01/03/2025,A,100,100",
+      ),
+    /amount format/,
+  );
+});
+test("Restore checks GST references and ledger identity", () => {
+  const b = record(gstDemo(), "Sale", { place: "14" });
+  const saved = act(b, {
+    type: "portal",
+    id: b.docs[0].id,
+    eway: "123456789012",
+  });
+  validateFinance(saved);
+  assert.throws(() => validateFinance({ ...saved, docs: [] }), /GST reference/);
+  const journal = act(company(), opening);
+  journal.finance.entries.push(journal.finance.entries[0]);
+  assert.throws(() => validateFinance(journal), /journal/);
+});
+test("Indexed quotes retain latest weighted price and newest follow-up", () => {
+  const b = company();
+  b.docs = [
+    {
+      kind: "Purchase",
+      party: "p",
+      date: "2026-04-02",
+      lines: [
+        { id: "x", qty: 1, net: 200 },
+        { id: "x", qty: 3, net: 300 },
+      ],
+    },
+    {
+      kind: "Purchase",
+      party: "p",
+      date: "2026-04-01",
+      lines: [{ id: "x", qty: 1, net: 200 }],
+    },
+    { kind: "Sale", id: "s", paid: 0, total: 10 },
+  ];
+  assert.equal(reorderPlan(b, "")[0].offer.price, 125);
+  b.fulfilment = {
+    notes: [
+      { id: "s", note: "latest" },
+      { id: "s", note: "old" },
+    ],
+  };
+  assert.equal(bankLogic.collections(b)[0].last.note, "latest");
+});

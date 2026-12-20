@@ -211,3 +211,10 @@ test("Direct NIC timeout is retained, reissue blocked and confirmed sale posted 
   assert.equal(attempts, 2);
   db.close();
 });
+
+test("Combined generation cannot duplicate a recorded e-way bill", () => {
+  assert.throws(
+    () => payload(invoice, fields, "E-invoice + transport", { eway }),
+    /already recorded/,
+  );
+});

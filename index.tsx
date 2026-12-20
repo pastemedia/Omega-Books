@@ -1,3 +1,4 @@
+import { procurementIndex, fulfilmentIndex } from "./model";
 import { Supply } from "./gst-ui";
 import { irpPreview } from "./model";
 import { Migration } from "./migration-ui";
@@ -82,22 +83,14 @@ const pages = Object.keys(icons),
   papers = printPapers,
   templates = printThemes,
   methods = ["Cash", "UPI", "Card", "Bank", "Credit"];
-const filter = (a, q) =>
-  a.filter((v) =>
-    [
-      v.name,
-      v.sku,
-      v.barcode,
-      v.phone,
-      v.no,
-      v.person?.name,
-      v.kind,
-      v.category,
-    ]
-      .join(" ")
-      .toLowerCase()
-      .includes(q.trim().toLowerCase()),
-  );
+const searchText = (v) =>
+  [v.name, v.sku, v.barcode, v.phone, v.no, v.person?.name, v.kind, v.category]
+    .join(" ")
+    .toLowerCase();
+function filter(a, q) {
+  const needle = q.trim().toLowerCase();
+  return needle ? a.filter((v) => searchText(v).includes(needle)) : a;
+}
 const time = (d) =>
   new Date(d + "T12:00").toLocaleDateString("en-IN", {
     day: "numeric",
@@ -245,7 +238,7 @@ function csv(rows) {
                     ? String(v)
                     : '"' +
                       String(v ?? "")
-                        .replace(/^[=+@-]/, "'$&")
+                        .replace(/^\s*[=+@-]/, "'$&")
                         .replaceAll('"', '""') +
                       '"',
                 )
@@ -666,7 +659,9 @@ function App() {
       ...d,
       nicResult: db.finance?.portal?.[d.id],
       ...(d.kind === "Purchase order"
-        ? { approvalStatus: orderStatus(db, d).status }
+        ? {
+            approvalStatus: orderStatus(db, d).status,
+          }
         : {}),
       design: printOptions(s, d.kind),
     });
@@ -1001,30 +996,57 @@ function App() {
     modal("Payment");
   }
   const low = (i) => !i.service && i.stock <= (i.reorder ?? 5);
+  const expiryDay = date(new Date(Date.now() + 30 * 86400000));
   const expires = (i) =>
     i.tracking
-      ? i.lots?.some(
-          (l) =>
-            l.qty > 0 &&
-            l.expiry &&
-            l.expiry <= date(new Date(Date.now() + 30 * 86400000)),
-        )
-      : !i.service &&
-        i.expiry &&
-        i.expiry <= date(new Date(Date.now() + 30 * 86400000));
-  const products = filter(
-    page === pos || page === "Inventory" ? items : [],
-    q,
-  ).filter(
-    (i) =>
-      category === "All" ||
-      (category === "Low stock"
-        ? low(i)
-        : category === "Expiry alerts"
-          ? expires(i)
-          : category === "★"
-            ? i.fav
-            : i.category === category),
+      ? i.lots?.some((l) => l.qty > 0 && l.expiry && l.expiry <= expiryDay)
+      : !i.service && i.expiry && i.expiry <= expiryDay;
+  const catalog = page === pos || page === "Inventory";
+  const searchIndex = React.useMemo(
+    () => (catalog ? items.map(searchText) : []),
+    [items, catalog],
+  );
+  const categories = React.useMemo(
+    () =>
+      catalog
+        ? [...new Set<string>(items.map((i) => i.category).filter(Boolean))]
+        : [],
+    [items, catalog],
+  );
+  const counts = React.useMemo(
+    () =>
+      page === "Inventory"
+        ? [items.filter(low).length, items.filter(expires).length]
+        : [],
+    [items, page, expiryDay],
+  );
+  const products = React.useMemo(() => {
+    if (!catalog) return [];
+    const needle = q.trim().toLowerCase();
+    if (!needle && category === "All") return items;
+    return items.filter(
+      (i, j) =>
+        (!needle || searchIndex[j].includes(needle)) &&
+        (category === "All" ||
+          (category === "Low stock"
+            ? low(i)
+            : category === "Expiry alerts"
+              ? expires(i)
+              : category === "★"
+                ? i.fav
+                : i.category === category)),
+    );
+  }, [catalog, items, category, q, searchIndex, expiryDay]);
+  const partyBalances = React.useMemo(() => {
+    const totals = new Map();
+    if (page === "Overview" || page === "Parties")
+      for (const d of docs)
+        if (d.party) totals.set(d.party, (totals.get(d.party) || 0) + delta(d));
+    return totals;
+  }, [docs, page]);
+  const matchingParties = React.useMemo(
+    () => (page === "Parties" ? filter(parties, q) : []),
+    [parties, q, page],
   );
   const commands =
     popup === "Search"
@@ -1326,13 +1348,9 @@ function App() {
       } else window.print();
     });
   }
-  const records = filter(docs, q).filter(
-    (d) =>
-      (!map[page] || map[page].includes(d.kind)) &&
-      (!range.from || d.date >= range.from) &&
-      (!range.to || d.date <= range.to),
-  );
   function table(a) {
+    let purchases, dispatches;
+
     return (
       <Table
         heads={["Document", "Party", "Date", "Status", "Amount"]}
@@ -1345,13 +1363,15 @@ function App() {
           time(d.date),
           <em className={outstanding(d) > 0 ? "due" : ""}>
             {d.kind === "Sales order"
-              ? salesProgress(db, d).status
+              ? salesProgress(db, d, (dispatches ??= fulfilmentIndex(db)))
+                  .status
               : d.kind === "Advance applied"
                 ? "Applied"
                 : d.jobId
                   ? "Posted"
                   : d.kind === "Purchase order"
-                    ? orderStatus(db, d).status
+                    ? orderStatus(db, d, (purchases ??= procurementIndex(db)))
+                        .status
                     : d.kind === "Goods receipt"
                       ? "Received"
                       : [
@@ -1376,20 +1396,23 @@ function App() {
       />
     );
   }
-  const today = date(),
-    sales = docs.filter((d) => d.kind === "Sale"),
-    now = sales.filter((d) => d.date === today);
+  const today = date();
   function overview() {
+    const sales = docs.filter((d) => d.kind === "Sale"),
+      now = sales.filter((d) => d.date === today);
     const reminders =
       role === "Cashier" ? [] : collections(db).filter((r) => r.followUpDue);
-    const totals = new Map();
-    for (const d of sales)
+    const totals = new Map(),
+      dailySales = new Map();
+    for (const d of sales) {
+      dailySales.set(d.date, (dailySales.get(d.date) || 0) + d.total);
       for (const l of d.lines) {
         const t = totals.get(l.id) || { count: 0, revenue: 0 };
         t.count += l.qty;
         t.revenue += l.net + l.tax;
         totals.set(l.id, t);
       }
+    }
     const top = items
       .filter((i) => totals.has(i.id))
       .map((i) => ({ ...i, ...totals.get(i.id) }))
@@ -1402,10 +1425,7 @@ function App() {
       let day = date(dt);
       return {
         day,
-        val: sum(
-          sales.filter((d) => d.date === day),
-          (d) => d.total,
-        ),
+        val: dailySales.get(day) || 0,
       };
     });
     let max = Math.max(
@@ -1466,15 +1486,7 @@ function App() {
             ],
             [
               "Receivables",
-              sum(parties, (p) =>
-                Math.max(
-                  0,
-                  sum(
-                    docs.filter((d) => d.party === p.id),
-                    delta,
-                  ),
-                ),
-              ),
+              sum(parties, (p) => Math.max(0, partyBalances.get(p.id) || 0)),
               I.Clock3,
               "#e58a09",
               "All outstanding",
@@ -1790,11 +1802,7 @@ function App() {
           })}
         </div>
         <div className="tabs">
-          {[
-            "All",
-            "★",
-            ...new Set<string>(items.map((i) => i.category).filter(Boolean)),
-          ].map((n) => (
+          {["All", "★", ...categories].map((n) => (
             <button
               key={n}
               className={category === n ? "active" : ""}
@@ -1809,13 +1817,13 @@ function App() {
                 className={category === "Low stock" ? "active" : ""}
                 onClick={() => A("Low stock")}
               >
-                Low stock · {items.filter(low).length}
+                Low stock · {counts[0]}
               </button>
               <button
                 className={category === "Expiry alerts" ? "active" : ""}
                 onClick={() => A("Expiry alerts")}
               >
-                Expired or within 30 days · {items.filter(expires).length}
+                Expired or within 30 days · {counts[1]}
               </button>
               {role !== "Cashier" && (
                 <button onClick={() => start("Adjustment")}>
@@ -2257,7 +2265,13 @@ function App() {
     );
   }
   function reports() {
-    const a = records;
+    const a = filter(docs, q).filter(
+      (d) =>
+        (!map[page] || map[page].includes(d.kind)) &&
+        (!range.from || d.date >= range.from) &&
+        (!range.to || d.date <= range.to),
+    );
+
     let net = (k) =>
       sum(
         a.filter((d) => d.kind === k),
@@ -3502,18 +3516,13 @@ function App() {
                   {search}
                   <Table
                     heads={["Name", "Type", "Phone", "Balance"]}
-                    rows={filter(parties, q).map((p) => [
+                    rows={matchingParties.map((p) => [
                       p.name,
                       p.type,
                       p.phone,
-                      M(
-                        sum(
-                          docs.filter((d) => d.party === p.id),
-                          delta,
-                        ),
-                      ),
+                      M(partyBalances.get(p.id) || 0),
                     ])}
-                    click={(i) => editParty(filter(parties, q)[i])}
+                    click={(i) => editParty(matchingParties[i])}
                   />
                 </article>
               ) : (

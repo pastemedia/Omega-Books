@@ -4,6 +4,7 @@ import {
   money as M,
   paise,
   orderStatus,
+  procurementIndex,
   reorderPlan,
   supplierPrices,
   warehouses,
@@ -26,19 +27,35 @@ export function Buying({ db, owner, apply, draft, preview, Table, csv }) {
     receipts = db.docs.filter((d) => d.kind === "Goods receipt");
   const sites = warehouses(db),
     location = (id) => sites.find((s) => s.id === (id || ""))?.name;
-  const name = (id) => db.parties.find((p) => p.id === id)?.name || "—";
-  const bill = (r) => db.docs.find((d) => d.receiptId === r.id);
+  const names = React.useMemo(
+    () => new Map(db.parties.map((p) => [p.id, p.name])),
+    [db.parties],
+  );
+  const name = (id) => names.get(id) || "—";
+  const bills = React.useMemo(
+    () =>
+      new Map<any, any>(
+        db.docs.filter((d) => d.receiptId).map((d) => [d.receiptId, d]),
+      ),
+    [db.docs],
+  );
+  const bill = (r) => bills.get(r.id);
+  const index = React.useMemo(() => procurementIndex(db), [db]);
   const selected = db.docs.find((d) => d.id === id);
   const buying = tab === "Orders",
     received = tab === "Receipts",
     rates = tab === "Supplier prices";
-  const list = buying
-    ? orders
-    : received
-      ? receipts
-      : rates
-        ? supplierPrices(db, item)
-        : reorderPlan(db, site);
+  const list = React.useMemo(
+    () =>
+      buying
+        ? orders
+        : received
+          ? receipts
+          : rates
+            ? supplierPrices(db, item)
+            : reorderPlan(db, site),
+    [db, tab, site, item, date()],
+  );
   const heads = buying
     ? ["Order", "Date", "Supplier", "Warehouse", "Total", "Status"]
     : received
@@ -62,7 +79,7 @@ export function Buying({ db, owner, apply, draft, preview, Table, csv }) {
           d.person?.name,
           location(d.site),
           M(d.total),
-          orderStatus(db, d).status,
+          orderStatus(db, d, index).status,
         ]
       : received
         ? [
@@ -112,7 +129,7 @@ export function Buying({ db, owner, apply, draft, preview, Table, csv }) {
       }
     }
   }
-  const status = selected && buying ? orderStatus(db, selected) : null;
+  const status = selected && buying ? orderStatus(db, selected, index) : null;
   const pending = status?.status === "Pending",
     canReceive = ["Approved", "Partial"].includes(status?.status);
   return (

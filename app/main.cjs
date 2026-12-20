@@ -107,7 +107,6 @@ else
         digest(JSON.stringify(payload)) !== backupDigest
       )
         throw Error("Backup checksum mismatch");
-      validateFinance(x);
       if (
         !x.settings?.name ||
         !["items", "docs", "parties", "held"].every((k) =>
@@ -140,6 +139,7 @@ else
       )
         throw Error("Select a matching company backup");
 
+      validateFinance(x);
       return x;
     }
     function exportCompany(file, company, current) {
@@ -269,12 +269,7 @@ else
       db.exec("begin immediate");
       try {
         fn();
-        if (
-          id &&
-          db
-            .prepare("select 1 from sqlite_master where name='nic_requests'")
-            .get()
-        ) {
+        if (id) {
           const reserved = db
             .prepare(
               "select number from nic_requests where company=? and draft=1 and result is null",
@@ -674,14 +669,19 @@ else
           filters: [{ name: "PDF", extensions: ["pdf"] }],
         });
         if (f && !f.toLowerCase().endsWith(".pdf")) f += ".pdf";
-        if (f)
-          fs.writeFileSync(
-            f,
-            await w.webContents.printToPDF({
-              preferCSSPageSize: true,
-              printBackground: true,
-            }),
-          );
+        if (f) {
+          const pdf = await w.webContents.printToPDF({
+            preferCSSPageSize: true,
+            printBackground: true,
+          });
+          const tmp = f + "." + crypto.randomUUID() + ".tmp";
+          try {
+            fs.writeFileSync(tmp, pdf, { flag: "wx", flush: true });
+            fs.renameSync(tmp, f);
+          } finally {
+            fs.rmSync(tmp, { force: true });
+          }
+        }
         return;
       }
       if (m === "password" && id !== "Demo") {

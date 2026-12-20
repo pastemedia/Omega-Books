@@ -149,15 +149,25 @@ function install({
     const ref = [gstin, d.no, a.mode.startsWith("E-way") ? "EWB" : "IRN"].join(
       "/",
     );
-    if (
-      live &&
-      db
-        .prepare("select 1 from nic_requests where company=? and ref=?")
-        .get(company, ref)
-    )
-      throw Error(
-        "NIC request already sent. Check the portal and recorded references.",
-      );
+    if (live) {
+      const history = db
+        .prepare(
+          "select ref,result from nic_requests where company=? and ref in (?,?)",
+        )
+        .all(company, gstin + "/" + d.no + "/EWB", gstin + "/" + d.no + "/IRN");
+      for (const previous of history) {
+        if (previous.ref === ref || !previous.result)
+          throw Error(
+            "NIC request already sent. Check the portal and recorded references.",
+          );
+        const prior = JSON.parse(previous.result);
+        if (
+          (prior.eway && a.mode !== "E-invoice") ||
+          (prior.irn && prior.irn !== existing.irn)
+        )
+          throw Error("Reconcile prior NIC issuance before continuing");
+      }
+    }
     if (
       !confirm(
         environment + " NIC · " + a.mode + " · " + d.no,

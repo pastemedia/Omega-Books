@@ -654,3 +654,25 @@ test("Designer saves multiple paper drafts without changing other document defau
   assert.equal(printOptions(saved, "Sale", "58 mm").message, "Thanks");
   assert.equal(settings.printProfiles, undefined);
 });
+
+test("Document sequences advance past missing numbers and reset in April", () => {
+  const b = post(db, { ...x, date: "2026-03-30" });
+  b.docs[0].no = "INV-2025-0002";
+  const sale = post(b, { ...x, id: "later", date: "2026-03-31" });
+  assert.equal(sale.docs[0].no, "INV-2025-0003");
+  assert.equal(
+    post(sale, { ...x, id: "next", date: "2026-04-01" }).docs[0].no,
+    "INV-2026-0001",
+  );
+});
+test("Multi-line stock updates leave original inventory intact on success and failure", () => {
+  const lines = Array.from({ length: 10 }, () => ({ ...x.lines[0] }));
+  const result = post(db, { ...x, lines });
+  assert.equal(result.items[0].stock, 20);
+  assert.equal(db.items[0].stock, 30);
+  assert.throws(
+    () => post(db, { ...x, lines: [...lines, { ...lines[0], qty: 21 }] }),
+    /Insufficient/,
+  );
+  assert.equal(db.items[0].stock, 30);
+});

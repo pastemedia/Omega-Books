@@ -1311,6 +1311,7 @@ var require_papaparse = __commonJS({
 var model_exports = {};
 __export(model_exports, {
   activeShift: () => activeShift,
+  advanceIndex: () => advanceIndex,
   advanceLeft: () => advanceLeft,
   applyLayouts: () => applyLayouts,
   available: () => available,
@@ -1335,6 +1336,7 @@ __export(model_exports, {
   financeAction: () => financeAction,
   fresh: () => fresh,
   fulfil: () => fulfil,
+  fulfilmentIndex: () => fulfilmentIndex,
   giftBalance: () => giftBalance,
   groups: () => groups,
   gstWorking: () => gstWorking,
@@ -1361,6 +1363,7 @@ __export(model_exports, {
   printOptions: () => printOptions,
   printPapers: () => printPapers,
   printThemes: () => printThemes,
+  procurementIndex: () => procurementIndex,
   productMargins: () => productMargins,
   production: () => production,
   quote: () => quote,
@@ -1391,6 +1394,19 @@ __export(model_exports, {
   warehouses: () => warehouses
 });
 module.exports = __toCommonJS(model_exports);
+
+// sequence.ts
+function nextNumber(rows, prefix, width = 4) {
+  let last = 0;
+  for (const { no } of rows) {
+    if (typeof no !== "string" || !no.startsWith(prefix)) continue;
+    const suffix = no.slice(prefix.length);
+    if (/^\d+$/.test(suffix)) last = Math.max(last, Number(suffix));
+  }
+  if (!Number.isSafeInteger(last + 1))
+    throw Error("Document number out of range");
+  return prefix + String(last + 1).padStart(width, "0");
+}
 
 // finance.ts
 var taxKeys = ["cgst", "sgst", "igst"];
@@ -1523,7 +1539,7 @@ function financeAction(db, op, user, now = Date.now()) {
     if (!op.note?.trim()) throw Error("Enter a narration");
     const lines = reversal ? original.lines.map((l) => ({ ...l, amount: -l.amount })) : op.lines.map(({ account, amount }) => ({ account, amount }));
     validateEntry(lines, accounts);
-    const no = "JV-" + String(f.entries.length + 1).padStart(5, "0");
+    const no = nextNumber(f.entries, "JV-", 5);
     const entry = {
       no,
       date: op.date,
@@ -1544,6 +1560,28 @@ function validateFinance(db) {
   if (!Array.isArray(f?.entries) || !Array.isArray(f.accounts) || !f.reviews || f.lock && !validDay(f.lock) || f.accounts.some((a) => !groups.includes(a.group) || !a.name))
     throw Error("Invalid accounting backup");
   const accounts = chart(db);
+  if (new Set([...accounts.keys()].map((n) => n.trim().toLowerCase())).size !== chart({}).size + f.accounts.length)
+    throw Error("Duplicate ledger account");
+  const journalIds = /* @__PURE__ */ new Set();
+  for (const e of f.entries) {
+    if (!validDay(e.date) || !e.no || journalIds.has(e.no))
+      throw Error("Invalid journal");
+    journalIds.add(e.no);
+    validateEntry(e.lines, accounts);
+  }
+  if (f.portal) {
+    const sales = new Set(
+      db.docs.filter((d) => d.kind === "Sale").map((d) => d.id)
+    );
+    const irns = /* @__PURE__ */ new Set(), bills = /* @__PURE__ */ new Set();
+    for (const [id, r] of Object.entries(f.portal)) {
+      const irn = r?.irn?.toLowerCase();
+      if (!sales.has(id) || !irn && !r?.eway || irn && (!/^[a-f0-9]{64}$/.test(irn) || irns.has(irn)) || r.eway && (!/^\d{12}$/.test(r.eway) || bills.has(r.eway)))
+        throw Error("Invalid GST reference");
+      if (irn) irns.add(irn);
+      if (r.eway) bills.add(r.eway);
+    }
+  }
   if (f.banking !== void 0) {
     const b = f.banking;
     for (const k of ["rows", "imports", "matches", "cheques"]) {
@@ -1556,10 +1594,29 @@ function validateFinance(db) {
         ids.add(id);
       }
     }
-  }
-  for (const e of f.entries) {
-    if (!validDay(e.date) || !e.no) throw Error("Invalid journal");
-    validateEntry(e.lines, accounts);
+    const batches = new Map(b.imports.map((r) => [r.batch, r.account]));
+    const rows = /* @__PURE__ */ new Map();
+    for (const row of b.rows) {
+      if (batches.get(row.batch) !== row.account || typeof row.ref !== "string" || typeof row.detail !== "string")
+        throw Error("Invalid statement source");
+      rows.set(row.id, { account: row.account, left: row.amount });
+    }
+    if (b.matches.length) {
+      const entries = /* @__PURE__ */ new Map();
+      for (const l of books(db).ledger) {
+        const id = JSON.stringify([l.account, l.id || l.no]);
+        entries.set(id, (entries.get(id) || 0) + l.amount);
+      }
+      for (const m of b.matches) {
+        const row = rows.get(m.row);
+        const key2 = JSON.stringify([row?.account, m.entry]);
+        const left = entries.get(key2);
+        if (!row || !left || Math.sign(m.amount) !== Math.sign(left) || Math.sign(m.amount) !== Math.sign(row.left) || Math.abs(m.amount) > Math.min(Math.abs(left), Math.abs(row.left)))
+          throw Error("Invalid bank allocation");
+        row.left -= m.amount;
+        entries.set(key2, left - m.amount);
+      }
+    }
   }
 }
 var saleKinds = ["Sale", "Sales return"];
@@ -1924,6 +1981,8 @@ function parseStatement(raw, prior = []) {
     "chequeno",
     "chqrefno"
   ), signed = col("amount", "signedamount"), dr = col("debit", "withdrawal", "withdrawalamt", "debitamount", "dr"), cr = col("credit", "deposit", "depositamt", "creditamount", "cr");
+  if (signed >= 0 && (dr >= 0 || cr >= 0))
+    throw Error("Choose one amount format per file");
   if (day2 < 0 || desc < 0 && ref < 0 || signed < 0 && (dr < 0 || cr < 0))
     throw Error(
       "Use Date, Description, Reference and either Amount or Debit and Credit"
@@ -2409,6 +2468,11 @@ function gstr1(db, month, format = "GST3.2.4", classifications = {}) {
   const docs = db.docs.filter(
     (d) => ["Sale", "Sales return"].includes(d.kind) && d.date.slice(0, 7) === month
   );
+  const originals = /* @__PURE__ */ new Map();
+  if (docs.some((d) => d.kind === "Sales return")) {
+    for (const sale of db.docs)
+      if (sale.kind === "Sale") originals.set(sale.no, sale);
+  }
   for (const d of docs) {
     try {
       const review = sample ? classifications[d.id] : void 0;
@@ -2424,9 +2488,7 @@ function gstr1(db, month, format = "GST3.2.4", classifications = {}) {
       const credit = d.kind === "Sales return", sign = credit ? -1 : 1;
       const large = !buyer && d.inter && d.total > 1e7;
       if (credit) {
-        const source = db.docs.find(
-          (x) => x.kind === "Sale" && x.no === d.sourceNo
-        );
+        const source = originals.get(d.sourceNo);
         if (!source || source.date > d.date || source.person?.gst !== d.person?.gst || stateCode(source.place) !== pos)
           throw Error("Review original invoice for credit note");
         if (!buyer && source.inter && source.total > 1e7)
@@ -2945,7 +3007,7 @@ function prepareDocument(db, x, previewOnly) {
   if (!warehouses(db).some((w) => w.id === (x.site ?? "")))
     throw Error("Unknown warehouse");
   x = production(x, db.items);
-  const t = quote(db, x), k = x.kind, items = db.items.map((i) => ({ ...i })), person = db.parties.find((p) => p.id === x.party);
+  const t = quote(db, x), k = x.kind, items = db.items.slice(), person = db.parties.find((p) => p.id === x.party);
   if (x.salesOrderId || x.advanceId || x.invoiceId)
     throw Error("Use fulfilment controls");
   if (k === "Sales order" && !person) throw Error("Choose a customer");
@@ -2992,9 +3054,15 @@ function prepareDocument(db, x, previewOnly) {
     throw Error("Choose a different primary method for split payments");
   const allocations = allocate(db.docs, x, t.total);
   const movements = [];
+  const positions = t.lines.length > 8 ? new Map(items.map((i, j) => [i.id, j])) : null;
+  function itemById(id) {
+    const j = positions ? positions.get(id) : items.findIndex((i) => i.id === id);
+    if (j === void 0 || j < 0) throw Error("Unknown item");
+    if (items[j] === db.items[j]) items[j] = { ...items[j] };
+    return items[j];
+  }
   function move(id, q, line) {
-    const i = items.find((v) => v.id === id);
-    if (!i) throw Error("Unknown item");
+    const i = itemById(id);
     if (i.service) return;
     if (!Number.isFinite(q) || units(q) !== q || !q)
       throw Error("Use up to three decimal places for stock");
@@ -3020,13 +3088,13 @@ function prepareDocument(db, x, previewOnly) {
     }[k];
     if (k === "Production") {
       for (const part of l.inputs) move(part.id, -part.used, part);
-      const output = items.find((i) => i.id === l.id);
+      const output = itemById(l.id);
       output.cost = Math.round(
         (output.stock * (output.cost ?? 0) + l.materialCost) / (output.stock + l.qty)
       );
     }
     if (k === "Purchase") {
-      const input = items.find((i) => i.id === l.id);
+      const input = itemById(l.id);
       if (input && !input.service)
         input.cost = Math.round(
           (input.stock * (input.cost ?? 0) + l.net) / (input.stock + l.qty)
@@ -3051,10 +3119,7 @@ function prepareDocument(db, x, previewOnly) {
     "KT",
     "SO"
   ][types.indexOf(k)] + "-" + y + "-";
-  const no = prefix + String(1 + db.docs.filter((d) => d.no.startsWith(prefix)).length).padStart(
-    4,
-    "0"
-  );
+  const no = nextNumber(db.docs, prefix);
   const doc = {
     ...x,
     ...t,
@@ -3509,7 +3574,7 @@ function distribute(db, a) {
     distribution.transfers = [
       {
         ...a,
-        no: "TR-" + (transfers.length + 1),
+        no: nextNumber(transfers, "TR-", 1),
         name: item.name,
         unit: item.unit
       },
@@ -3596,10 +3661,16 @@ function track(i, site, q, line, day2, kind) {
       i.name + ": enter " + (serial ? "one unique serial per unit" : "one batch per line")
     );
   const lots = (i.lots || []).map((l) => ({ ...l }));
+  const knownCodes = /* @__PURE__ */ new Map(), localCodes = /* @__PURE__ */ new Map(), inStock = /* @__PURE__ */ new Set();
+  for (const lot of lots) {
+    if (!knownCodes.has(lot.code)) knownCodes.set(lot.code, lot);
+    if (lot.site === site) localCodes.set(lot.code, lot);
+    if (lot.qty > 0) inStock.add(lot.code);
+  }
   for (const code of codes) {
-    const known = lots.find((l) => l.code === code);
-    const lot = lots.find((l) => l.site === site && l.code === code);
-    if (serial && q > 0 && lots.some((l) => l.code === code && l.qty > 0))
+    const known = knownCodes.get(code);
+    const lot = localCodes.get(code);
+    if (serial && q > 0 && inStock.has(code))
       throw Error("Serial already in stock: " + code);
     if (serial && known && kind === "Purchase")
       throw Error("Serial already recorded. Use a return.");
@@ -3864,7 +3935,7 @@ function rewardAction(db, a, user, now = Date.now()) {
         throw Error("Payment method required");
       const d = {
         ...blank("Gift issue"),
-        no: "GV-" + (db.docs.filter((d2) => d2.kind === "Gift issue").length + 1),
+        no: nextNumber(db.docs, "GV-", 1),
         time: now,
         settings: db.settings,
         giftId: code,
@@ -3986,22 +4057,41 @@ function quote(db, x) {
     }
   };
 }
-function orderStatus(db, order) {
-  const events = (db.buying?.events || []).filter((e) => e.order === order.id);
-  const receipts = db.docs.filter(
-    (d) => d.kind === "Goods receipt" && d.purchaseOrderId === order.id
-  );
-  const remaining = order.lines.map(
-    (l, j) => units(
-      l.qty - sum(
-        receipts.flatMap((d) => d.lines).filter((r) => r.orderLine === j),
-        (r) => r.qty
-      )
+function linked(rows, key2) {
+  const index = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    if (r[key2] == null) continue;
+    if (!index.has(r[key2])) index.set(r[key2], []);
+    index.get(r[key2]).push(r);
+  }
+  return index;
+}
+function remainingLines(order, documents, key2) {
+  const used = /* @__PURE__ */ new Map();
+  for (const d of documents)
+    for (const l of d.lines) used.set(l[key2], (used.get(l[key2]) || 0) + l.qty);
+  return order.lines.map((l, i) => units(l.qty - (used.get(i) || 0)));
+}
+function procurementIndex(db) {
+  const legacy = /* @__PURE__ */ new Map();
+  for (const d of db.docs) {
+    if (d.kind !== "Purchase" || !d.note?.trim().startsWith("From ")) continue;
+    const key2 = JSON.stringify([d.party, d.note.trim().slice(5)]);
+    if (!legacy.has(key2)) legacy.set(key2, d);
+  }
+  return {
+    legacy,
+    events: linked(db.buying?.events || [], "order"),
+    receipts: linked(
+      db.docs.filter((d) => d.kind === "Goods receipt"),
+      "purchaseOrderId"
     )
-  );
-  const legacy = !order.approvalRequired && !events.length && db.docs.find(
-    (d) => d.kind === "Purchase" && d.party === order.party && d.note?.trim() === "From " + order.no
-  );
+  };
+}
+function orderStatus(db, order, index = procurementIndex(db)) {
+  const events = index.events.get(order.id) || [], receipts = index.receipts.get(order.id) || [];
+  const remaining = remainingLines(order, receipts, "orderLine");
+  const legacy = !order.approvalRequired && !events.length && index.legacy.get(JSON.stringify([order.party, order.no]));
   if (legacy)
     return {
       events,
@@ -4013,37 +4103,55 @@ function orderStatus(db, order) {
   const status = remaining.every((q) => !q) ? "Received" : events[0]?.type === "close" ? "Closed" : events[0]?.type === "reject" ? "Rejected" : receipts.length ? "Partial" : events.length ? "Approved" : "Pending";
   return { events, receipts, remaining, status };
 }
-function supplierPrices(db, item) {
-  const prices = /* @__PURE__ */ new Map();
+function priceIndex(db, wanted) {
+  const index = /* @__PURE__ */ new Map();
+  function bucket(id) {
+    if (!index.has(id)) index.set(id, /* @__PURE__ */ new Map());
+    return index.get(id);
+  }
   for (const d of db.docs) {
     if (d.kind !== "Purchase" || !d.party) continue;
-    const rows = d.lines.filter((l) => l.id === item);
-    if (!rows.length || prices.get(d.party)?.date >= d.date) continue;
-    prices.set(d.party, {
-      party: d.party,
-      date: d.date,
-      source: d.no,
-      price: Math.round(sum(rows, (l) => l.net) / sum(rows, (l) => l.qty))
-    });
+    const totals = /* @__PURE__ */ new Map();
+    for (const l of d.lines) {
+      if (!wanted.has(l.id) || bucket(l.id).get(d.party)?.date >= d.date)
+        continue;
+      const t = totals.get(l.id) || { net: 0, qty: 0 };
+      t.net += l.net;
+      t.qty += l.qty;
+      totals.set(l.id, t);
+    }
+    for (const [id, t] of totals)
+      bucket(id).set(d.party, {
+        party: d.party,
+        date: d.date,
+        source: d.no,
+        price: Math.round(t.net / t.qty)
+      });
   }
-  for (const o of db.buying?.offers || []) {
-    if (o.item === item && (!o.expiry || o.expiry >= date()))
-      prices.set(o.party, { ...o, source: "Quote" });
-  }
-  return [...prices.values()].sort((a, b) => a.price - b.price);
+  const today = date();
+  for (const o of db.buying?.offers || [])
+    if (wanted.has(o.item) && (!o.expiry || o.expiry >= today))
+      bucket(o.item).set(o.party, { ...o, source: "Quote" });
+  return index;
+}
+function sortedPrices(prices) {
+  return prices ? [...prices.values()].sort((a, b) => a.price - b.price) : [];
+}
+function supplierPrices(db, item) {
+  return sortedPrices(priceIndex(db, /* @__PURE__ */ new Set([item])).get(item));
 }
 function reorderPlan(db, site) {
-  const pending = /* @__PURE__ */ new Map();
+  const pending = /* @__PURE__ */ new Map(), index = procurementIndex(db);
   for (const d of db.docs.filter(
     (d2) => d2.kind === "Purchase order" && (d2.site || "") === site
   )) {
-    const { status, remaining } = orderStatus(db, d);
+    const { status, remaining } = orderStatus(db, d, index);
     if (!["Pending", "Approved", "Partial"].includes(status)) continue;
     d.lines.forEach(
       (l, j) => pending.set(l.id, units((pending.get(l.id) || 0) + remaining[j]))
     );
   }
-  return db.items.filter((i) => !i.service).map((i) => {
+  const rows = db.items.filter((i) => !i.service).map((i) => {
     const stock = available(i, site), level = i.reorder ?? 5, incoming = pending.get(i.id) || 0;
     const qty = units(Math.max(1, level * 2) - stock - incoming);
     return {
@@ -4051,10 +4159,15 @@ function reorderPlan(db, site) {
       stock,
       level,
       incoming,
-      qty,
-      offer: stock + incoming <= level ? supplierPrices(db, i.id)[0] : null
+      qty
     };
   }).filter((r) => r.stock + r.incoming <= r.level && r.qty > 0);
+  if (!rows.length) return [];
+  const prices = priceIndex(db, new Set(rows.map((r) => r.i.id)));
+  return rows.map((r) => ({
+    ...r,
+    offer: sortedPrices(prices.get(r.i.id))[0]
+  }));
 }
 function buyingAction(db, a, user, role) {
   if (!["Owner", "Manager"].includes(role))
@@ -4096,9 +4209,7 @@ function buyingAction(db, a, user, role) {
       throw Error("Receipt or supplier reference already billed");
     const y = +a.date.slice(0, 4) - (+a.date.slice(5, 7) < 4 ? 1 : 0);
     const prefix = "PUR-" + y + "-";
-    const no2 = prefix + String(
-      db.docs.filter((d) => d.no.startsWith(prefix)).length + 1
-    ).padStart(4, "0");
+    const no2 = nextNumber(db.docs, prefix);
     const bill = {
       ...source,
       kind: "Purchase",
@@ -4174,9 +4285,7 @@ function buyingAction(db, a, user, role) {
     discount: discount / 100,
     note: String(a.note || "").trim()
   });
-  const no = "GRN-" + String(
-    1 + db.docs.filter((d) => d.kind === "Goods receipt").length
-  ).padStart(5, "0");
+  const no = nextNumber(db.docs, "GRN-", 5);
   receipt.docs[0] = {
     ...receipt.docs[0],
     kind: "Goods receipt",
@@ -4243,7 +4352,7 @@ function jobAction(db, a, user, role) {
       throw Error("Check recipe quantities");
     const job2 = {
       id: uid(),
-      no: "WO-" + String(jobs.length + 1).padStart(5, "0"),
+      no: nextNumber(jobs, "WO-", 5),
       createdBy: user,
       date: a.date,
       last: a.date,
@@ -4373,7 +4482,7 @@ function jobAction(db, a, user, role) {
   if (kind) {
     const doc = {
       ...blank(kind),
-      no: job.no + "-" + (1 + db.docs.filter((d) => d.jobId === job.id).length),
+      no: nextNumber(db.docs, job.no + "-", 1),
       jobId: job.id,
       jobName: job.name,
       warehouseName: warehouses(db).find((w) => w.id === job.site)?.name,
@@ -4420,19 +4529,19 @@ function productMargins(db) {
   }
   return [...result.values()];
 }
-function salesProgress(db, order) {
-  const shipments = db.docs.filter(
-    (d) => d.kind === "Sale" && d.salesOrderId === order.id
-  );
-  const remaining = order.lines.map(
-    (l, j) => units(
-      l.qty - sum(
-        shipments.flatMap((d) => d.lines).filter((r) => r.salesLine === j),
-        (r) => r.qty
-      )
-    )
-  );
-  const closed = db.fulfilment?.closures?.find((c) => c.id === order.id);
+function fulfilmentIndex(db) {
+  return {
+    shipments: linked(
+      db.docs.filter((d) => d.kind === "Sale"),
+      "salesOrderId"
+    ),
+    closures: linked(db.fulfilment?.closures || [], "id")
+  };
+}
+function salesProgress(db, order, index = fulfilmentIndex(db)) {
+  const shipments = index.shipments.get(order.id) || [];
+  const remaining = remainingLines(order, shipments, "salesLine");
+  const closed = index.closures.get(order.id)?.[0];
   return {
     shipments,
     remaining,
@@ -4440,20 +4549,22 @@ function salesProgress(db, order) {
     status: closed ? "Closed" : remaining.every((n) => !n) ? "Delivered" : shipments.length ? "Partial" : "Open"
   };
 }
-function advanceLeft(docs, receipt) {
+function advanceIndex(docs) {
+  const applied = /* @__PURE__ */ new Map();
+  for (const d of docs)
+    if (d.kind === "Advance applied")
+      applied.set(d.advanceId, (applied.get(d.advanceId) || 0) + d.total);
+  return applied;
+}
+function advanceLeft(docs, receipt, applied = advanceIndex(docs)) {
   if (receipt.kind !== "Receipt" || !Array.isArray(receipt.allocations))
     return 0;
-  return receipt.total - sum(receipt.allocations, (p) => p.amount) - sum(
-    docs.filter(
-      (d) => d.kind === "Advance applied" && d.advanceId === receipt.id
-    ),
-    (d) => d.total
-  );
+  return receipt.total - sum(receipt.allocations, (p) => p.amount) - (applied.get(receipt.id) || 0);
 }
 function collections(db, today = date()) {
-  const due = balances(db.docs);
+  const due = balances(db.docs), notes = linked(db.fulfilment?.notes || [], "id");
   return db.docs.filter((d) => d.kind === "Sale" && due.get(d.id) > 0).map((d) => {
-    const last = db.fulfilment?.notes?.find((n) => n.id === d.id);
+    const last = notes.get(d.id)?.[0];
     const days = d.dueDate ? Math.round((Date.parse(today) - Date.parse(d.dueDate)) / 864e5) : null;
     return {
       d,
@@ -4551,9 +4662,7 @@ function fulfil(db, a, user, role) {
       throw Error("Check invoice, customer, date and available advance");
     const d = {
       ...blank("Advance applied"),
-      no: "AA-" + String(
-        db.docs.filter((d2) => d2.kind === "Advance applied").length + 1
-      ).padStart(5, "0"),
+      no: nextNumber(db.docs, "AA-", 5),
       party: source.party,
       person: source.person,
       date: a.date,
@@ -4609,6 +4718,7 @@ function fulfil(db, a, user, role) {
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   activeShift,
+  advanceIndex,
   advanceLeft,
   applyLayouts,
   available,
@@ -4633,6 +4743,7 @@ function fulfil(db, a, user, role) {
   financeAction,
   fresh,
   fulfil,
+  fulfilmentIndex,
   giftBalance,
   groups,
   gstWorking,
@@ -4659,6 +4770,7 @@ function fulfil(db, a, user, role) {
   printOptions,
   printPapers,
   printThemes,
+  procurementIndex,
   productMargins,
   production,
   quote,

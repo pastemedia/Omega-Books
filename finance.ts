@@ -1,3 +1,4 @@
+import { nextNumber } from "./sequence";
 // All engine amounts are signed integer paise. Debits are positive.
 export const taxKeys = ["cgst", "sgst", "igst"];
 export const groups = ["Assets", "Liabilities", "Equity", "Income", "Expenses"];
@@ -176,7 +177,7 @@ export function financeAction(db, op, user, now = Date.now()) {
       ? original.lines.map((l) => ({ ...l, amount: -l.amount }))
       : op.lines.map(({ account, amount }) => ({ account, amount }));
     validateEntry(lines, accounts);
-    const no = "JV-" + String(f.entries.length + 1).padStart(5, "0");
+    const no = nextNumber(f.entries, "JV-", 5);
     const entry = {
       no,
       date: op.date,
@@ -203,6 +204,37 @@ export function validateFinance(db) {
   )
     throw Error("Invalid accounting backup");
   const accounts = chart(db);
+  if (
+    new Set([...accounts.keys()].map((n) => n.trim().toLowerCase())).size !==
+    chart({}).size + f.accounts.length
+  )
+    throw Error("Duplicate ledger account");
+  const journalIds = new Set();
+  for (const e of f.entries) {
+    if (!validDay(e.date) || !e.no || journalIds.has(e.no))
+      throw Error("Invalid journal");
+    journalIds.add(e.no);
+    validateEntry(e.lines, accounts);
+  }
+  if (f.portal) {
+    const sales = new Set(
+      db.docs.filter((d) => d.kind === "Sale").map((d) => d.id),
+    );
+    const irns = new Set(),
+      bills = new Set();
+    for (const [id, r] of Object.entries<any>(f.portal)) {
+      const irn = r?.irn?.toLowerCase();
+      if (
+        !sales.has(id) ||
+        (!irn && !r?.eway) ||
+        (irn && (!/^[a-f0-9]{64}$/.test(irn) || irns.has(irn))) ||
+        (r.eway && (!/^\d{12}$/.test(r.eway) || bills.has(r.eway)))
+      )
+        throw Error("Invalid GST reference");
+      if (irn) irns.add(irn);
+      if (r.eway) bills.add(r.eway);
+    }
+  }
   if (f.banking !== undefined) {
     const b = f.banking;
     for (const k of ["rows", "imports", "matches", "cheques"]) {
@@ -223,10 +255,39 @@ export function validateFinance(db) {
         ids.add(id);
       }
     }
-  }
-  for (const e of f.entries) {
-    if (!validDay(e.date) || !e.no) throw Error("Invalid journal");
-    validateEntry(e.lines, accounts);
+    const batches = new Map(b.imports.map((r) => [r.batch, r.account]));
+    const rows = new Map();
+    for (const row of b.rows) {
+      if (
+        batches.get(row.batch) !== row.account ||
+        typeof row.ref !== "string" ||
+        typeof row.detail !== "string"
+      )
+        throw Error("Invalid statement source");
+      rows.set(row.id, { account: row.account, left: row.amount });
+    }
+    if (b.matches.length) {
+      const entries = new Map();
+      for (const l of books(db).ledger) {
+        const id = JSON.stringify([l.account, l.id || l.no]);
+        entries.set(id, (entries.get(id) || 0) + l.amount);
+      }
+      for (const m of b.matches) {
+        const row = rows.get(m.row);
+        const key = JSON.stringify([row?.account, m.entry]);
+        const left = entries.get(key);
+        if (
+          !row ||
+          !left ||
+          Math.sign(m.amount) !== Math.sign(left) ||
+          Math.sign(m.amount) !== Math.sign(row.left) ||
+          Math.abs(m.amount) > Math.min(Math.abs(left), Math.abs(row.left))
+        )
+          throw Error("Invalid bank allocation");
+        row.left -= m.amount;
+        entries.set(key, left - m.amount);
+      }
+    }
   }
 }
 const saleKinds = ["Sale", "Sales return"],

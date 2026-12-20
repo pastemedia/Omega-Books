@@ -74,6 +74,8 @@ export function parseStatement(raw, prior = []) {
     signed = col("amount", "signedamount"),
     dr = col("debit", "withdrawal", "withdrawalamt", "debitamount", "dr"),
     cr = col("credit", "deposit", "depositamt", "creditamount", "cr");
+  if (signed >= 0 && (dr >= 0 || cr >= 0))
+    throw Error("Choose one amount format per file");
   if (day < 0 || (desc < 0 && ref < 0) || (signed < 0 && (dr < 0 || cr < 0)))
     throw Error(
       "Use Date, Description, Reference and either Amount or Debit and Credit",

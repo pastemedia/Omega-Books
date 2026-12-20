@@ -6,6 +6,8 @@ import {
   available,
   warehouses,
   advanceLeft,
+  advanceIndex,
+  fulfilmentIndex,
   collections,
   salesProgress,
   dispatchDraft,
@@ -52,21 +54,23 @@ export function Fulfilment({
     ship = tab === "Deliveries",
     adv = tab === "Advances",
     follow = tab === "Reminders";
-  const open = collections(db),
+  const open = React.useMemo(() => collections(db), [db, date()]),
     docs = db.docs,
     sites = warehouses(db);
   const name = (d) => d.person?.name || "Walk-in";
-  const progress = (d) => salesProgress(db, d);
+  const index = React.useMemo(() => fulfilmentIndex(db), [db]);
+  const applied = React.useMemo(() => advanceIndex(docs), [docs]);
+  const progress = (d) => salesProgress(db, d, index);
   const s = docs.find((d) => d.id === v.id);
   const st = s && orders ? progress(s) : null;
   const pending = st && ["Open", "Partial"].includes(st.status);
   const advances = docs.filter(
-    (d) => d.kind === "Receipt" && advanceLeft(docs, d) > 0,
+    (d) => d.kind === "Receipt" && advanceLeft(docs, d, applied) > 0,
   );
   const credits = (party) =>
     sum(
       advances.filter((d) => d.party === party),
-      (d) => advanceLeft(docs, d),
+      (d) => advanceLeft(docs, d, applied),
     );
   const list = orders
     ? docs.filter((d) => d.kind === "Sales order")
@@ -106,7 +110,13 @@ export function Fulfilment({
       : ship
         ? [d.no, d.orderNo, d.date, name(d), d.sourceNo, M(d.total)]
         : adv
-          ? [d.no, d.date, name(d), M(d.total), M(advanceLeft(docs, d))]
+          ? [
+              d.no,
+              d.date,
+              name(d),
+              M(d.total),
+              M(advanceLeft(docs, d, applied)),
+            ]
           : [
               d.no,
               name(d),
@@ -320,8 +330,8 @@ export function Fulfilment({
           {adv && (
             <>
               <p>
-                Available credit {M(advanceLeft(docs, s))} · Applying this
-                receipt records no new cash.
+                Available credit {M(advanceLeft(docs, s, applied))} · Applying
+                this receipt records no new cash.
               </p>
               <div className="form">
                 <label>
@@ -344,7 +354,8 @@ export function Fulfilment({
                       change({
                         invoice: e.target.value,
                         amount: r
-                          ? Math.min(r.amount, advanceLeft(docs, s)) / 100
+                          ? Math.min(r.amount, advanceLeft(docs, s, applied)) /
+                            100
                           : "",
                       });
                     }}

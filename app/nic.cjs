@@ -60,7 +60,10 @@ function payload(d, v, mode, saved = {}) {
   )
     throw Error("Choose NIC operation");
   const bill = mode.startsWith("E-way");
-  if ((!bill && saved.irn) || (bill && saved.eway))
+  if (
+    (!bill && saved.irn) ||
+    ((bill || mode === "E-invoice + transport") && saved.eway)
+  )
     throw Error("Reference already recorded");
   if (mode === "E-way bill") {
     if (saved.irn) throw Error("Use E-way by IRN");
