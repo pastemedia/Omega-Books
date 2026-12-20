@@ -103,6 +103,12 @@ export function financeAction(db, op, user, now = Date.now()) {
       );
     const old = f.portal?.[op.id];
     if (
+      old?.nic &&
+      ((old.irn && irn && old.irn !== irn) ||
+        (old.eway && eway && old.eway !== eway))
+    )
+      throw Error("Cannot replace NIC references");
+    if (
       Object.entries(f.portal || {}).some(
         ([id, r]: any) =>
           id !== op.id &&
@@ -114,6 +120,7 @@ export function financeAction(db, op, user, now = Date.now()) {
     f.portal = {
       ...f.portal,
       [op.id]: {
+        ...old,
         irn: irn || old?.irn || "",
         eway: eway || old?.eway || "",
         user,

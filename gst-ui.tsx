@@ -1,3 +1,4 @@
+import { NIC } from "./nic-ui";
 import React, { useState, useMemo } from "react";
 import { gstr1, supplyJSON } from "./gst-export";
 import { money, date } from "./model";
@@ -53,7 +54,14 @@ function Export({ file, json }) {
     </>
   );
 }
-export function Supply({ d, Form, initial = "E-invoice", draft = false }: any) {
+export function Supply({
+  nic,
+  saved,
+  d,
+  Form,
+  initial = "E-invoice",
+  draft = false,
+}: any) {
   const [mode, T] = useState(initial);
   const [v, V] = useState<any>({
     fromAddress: d.settings.address || "",
@@ -62,7 +70,11 @@ export function Supply({ d, Form, initial = "E-invoice", draft = false }: any) {
   });
   let json, error;
   try {
-    json = supplyJSON(d, v, mode);
+    json = supplyJSON(
+      d,
+      v,
+      mode === "E-way bill" && saved?.irn ? "E-invoice + transport" : mode,
+    );
   } catch (e) {
     error = e.message;
   }
@@ -126,12 +138,27 @@ export function Supply({ d, Form, initial = "E-invoice", draft = false }: any) {
       {error ? (
         <p role="alert">{error}</p>
       ) : (
-        <Export file={mode + "-" + d.no} json={json} />
+        <>
+          {nic && (
+            <NIC
+              key={mode}
+              nic={nic}
+              d={d}
+              saved={saved}
+              mode={mode}
+              v={v}
+              Form={Form}
+            />
+          )}
+          {!(mode === "E-way bill" && saved?.irn) && (
+            <Export file={mode + "-" + d.no} json={json} />
+          )}
+        </>
       )}
     </>
   );
 }
-export function Portal({ db, Form, Table, apply, owner, csv }) {
+export function Portal({ direct, nic, db, Form, Table, apply, owner, csv }) {
   const [month, M] = useState(date().slice(0, 7)),
     [id, I] = useState(""),
     [refs, R] = useState<any>({});
@@ -143,7 +170,17 @@ export function Portal({ db, Form, Table, apply, owner, csv }) {
     saved = db.finance?.portal?.[id];
   return (
     <>
-      <h3>GST JSON exports</h3>
+      <h3>
+        {direct
+          ? "NIC Direct · E-invoices and e-way bills"
+          : "GST JSON exports"}
+      </h3>
+      {direct && !nic && (
+        <p>
+          Direct generation requires the desktop app and a non-demo company
+          owner account.
+        </p>
+      )}
       <label>
         Full reporting month{" "}
         <input
@@ -168,16 +205,29 @@ export function Portal({ db, Form, Table, apply, owner, csv }) {
           R({});
         }}
       >
-        <option value="">GSTR-1 · Entire month</option>
+        <option value="">
+          {direct
+            ? "Connection settings · Choose a sale to generate"
+            : "GSTR-1 · Entire month"}
+        </option>
         {invoices.map((d) => (
           <option key={d.id} value={d.id}>
             {d.no} · {d.person?.name || "Consumer"} · {money(d.total)}
           </option>
         ))}
       </select>
-      {d ? (
+      {direct && !d ? (
+        nic && (
+          <>
+            <NIC nic={nic} d={db} Form={Form} mode="E-invoice" setup />
+            <NIC nic={nic} d={db} Form={Form} mode="E-way bill" setup />
+          </>
+        )
+      ) : d ? (
         <>
           <Supply
+            nic={nic}
+            saved={saved}
             key={id}
             d={d}
             Form={Form}
@@ -185,7 +235,17 @@ export function Portal({ db, Form, Table, apply, owner, csv }) {
           />
           <h3>External references</h3>
           <p>
-            Manually recorded from the portal. Verify authenticity separately.
+            {saved?.nic
+              ? "NIC response · " +
+                [
+                  saved.ack,
+                  saved.ackDate,
+                  saved.validTill && "Valid until " + saved.validTill,
+                  saved.remarks,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : "Manually recorded from the portal. Verify authenticity separately."}
           </p>
           {saved && (
             <p style={{ overflowWrap: "anywhere" }}>

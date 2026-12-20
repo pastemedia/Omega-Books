@@ -44,6 +44,7 @@ const gstButtons = [
   "Sales & purchases",
   "GSTR-1",
   "JSON exports",
+  "NIC Direct",
   "GSTR-3B",
   "Tax reconciliation",
   "HSN / SAC",
@@ -52,6 +53,7 @@ const gstButtons = [
   "Checks",
 ];
 export function Accounts({
+  nic,
   Form,
   db,
   gst,
@@ -632,9 +634,12 @@ export function Accounts({
   }
   function taxation() {
     const { docs, summary, checks, hsn, amounts } = tax;
-    if (view === "JSON exports")
+    if (view === "JSON exports" || view === "NIC Direct")
       return (
         <Portal
+          key={view}
+          direct={view === "NIC Direct"}
+          nic={view === "NIC Direct" ? nic : null}
           db={db}
           Form={Form}
           Table={Table}

@@ -1348,6 +1348,7 @@ __export(model_exports, {
   lotQty: () => lotQty,
   materialPlan: () => materialPlan,
   money: () => money2,
+  nicCandidate: () => nicCandidate,
   openDate: () => openDate,
   orderAction: () => orderAction,
   orderStatus: () => orderStatus,
@@ -1471,6 +1472,8 @@ function financeAction(db, op, user, now = Date.now()) {
         "Check registered buyer, 64-character IRN or 12-digit e-way number"
       );
     const old = f.portal?.[op.id];
+    if (old?.nic && (old.irn && irn && old.irn !== irn || old.eway && eway && old.eway !== eway))
+      throw Error("Cannot replace NIC references");
     if (Object.entries(f.portal || {}).some(
       ([id, r]) => id !== op.id && (irn && r.irn?.toLowerCase() === irn.toLowerCase() || eway && r.eway === eway)
     ))
@@ -1478,6 +1481,7 @@ function financeAction(db, op, user, now = Date.now()) {
     f.portal = {
       ...f.portal,
       [op.id]: {
+        ...old,
         irn: irn || old?.irn || "",
         eway: eway || old?.eway || "",
         user,
@@ -2856,6 +2860,10 @@ function production(x, items) {
 function post(db, x) {
   return prepareDocument(db, x, false);
 }
+function nicCandidate(db, x) {
+  if (x.kind !== "Sale") throw Error("Choose a sale");
+  return prepareDocument(db, x, true);
+}
 function irpPreview(db, x) {
   if (x.kind !== "Sale") throw Error("Choose a sale");
   return prepareDocument(db, x, true).docs[0];
@@ -2892,7 +2900,7 @@ function prepareDocument(db, x, previewOnly) {
   if (!x.date) throw Error("Date required");
   if (!previewOnly && db.settings.irn && k === "Sale" && person?.gst)
     throw Error(
-      "IRN required. Use a proforma and complete registration externally."
+      "IRN required. Ask the owner to use Payment \u2192 E-invoice \u2192 NIC Direct."
     );
   const gift = t.reward?.gift || 0;
   const paid = k === "Sales order" ? 0 : x.method === "Credit" ? gift : x.paid === "" ? t.total : paise(x.paid) + gift;
@@ -4568,6 +4576,7 @@ function fulfil(db, a, user, role) {
   lotQty,
   materialPlan,
   money,
+  nicCandidate,
   openDate,
   orderAction,
   orderStatus,

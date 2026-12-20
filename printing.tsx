@@ -926,6 +926,29 @@ function Invoice({ d, balance }) {
           pending at receipt.
         </p>
       )}
+      {d.kind === "Sale" && d.nicResult?.nic && (
+        <div style={{ breakInside: "avoid", marginBlock: "1em" }}>
+          {d.nicResult.irn && <small>IRN · {d.nicResult.irn}</small>}
+          {d.nicResult.ack && (
+            <small>
+              Acknowledgement · {d.nicResult.ack} · {d.nicResult.ackDate}
+            </small>
+          )}
+          {d.nicResult.eway && (
+            <small>
+              E-way bill · {d.nicResult.eway} {d.nicResult.validTill}
+            </small>
+          )}
+          {d.nicResult.signedQR && (
+            <QRCodeSVG
+              value={d.nicResult.signedQR}
+              level="L"
+              marginSize={4}
+              size={roll ? 150 : 200}
+            />
+          )}
+        </div>
+      )}
       {d.note && <p>{d.note}</p>}
       {!k && p.message && <div className="closingMessage">{p.message}</div>}
       {!d.jobId && !k && p.terms && s.terms && (

@@ -1,4 +1,27 @@
-# Omega Books 2.5 · offline Windows billing preview
+# Omega Books 2.6 · offline Windows billing preview
+
+## Phase 18 · NIC Direct generation preview
+
+Direct generation is an online, owner-only operation. Offline billing and JSON preparation remain available. This build has been tested with simulated responses. NIC sandbox and production acceptance, Windows secure storage and printed QR readability still need verification. No live documents were submitted during development.
+
+### Connect NIC
+
+1. Back up and sign in to a real company as Owner. Save the correct GSTIN in Settings. For sandbox testing, use a separate company with a NIC test GSTIN, synthetic sales and test credentials. Do not send actual customer records to the sandbox.
+2. Open GST → NIC Direct → Connection settings. Each service has separate Sandbox and Live profiles. IRP handles IRN, IRN with transport, and EWB by IRN. EWB handles standalone outward road movements.
+3. Enter the exact full NIC HTTPS URLs for authentication and generation, client ID and secret, API username and API password. Include the IRP e-way by IRN URL when using that route. Use only endpoints supplied by NIC for the selected environment. If applicable, confirm the public IP is authorized. The app accepts NIC and GST government hosts, checking for test environment markers in the URL.
+4. Select the matching NIC encryption public key or public certificate in PEM format. Do not select a private key. Credentials are encrypted through Electron safeStorage in the OS user profile and excluded from company backups. Saving a profile checks its format locally. It does not authenticate until you submit a request. Disconnect removes that local profile.
+5. Test a synthetic transaction before configuring Live. The app defaults to Sandbox. Confirm the GSTIN, recipient, amount, endpoint and environment in the confirmation dialog. Sandbox results do not post sales or update company records.
+
+### Generate from Omega Books
+
+- For a new registered sale, complete checkout details including place of supply, then choose Payment → E-invoice · NIC / JSON. Enter addresses, cities and PINs. Select E-invoice or E-invoice + transport. Review and confirm the direct request. The app rechecks the sale and reserves its number on live submission. A successful IRN posts the sale, movements and response together. The mandatory IRN setting still blocks ordinary checkout for registered sales.
+- For an existing invoice, select the month and sale in GST → NIC Direct. Choose E-invoice, E-way bill, or E-invoice + transport. With an existing IRN, E-way bill uses the IRP route. Review distance in kilometres, vehicle number and vehicle type. Generation is limited to the domestic supply cases described below. There is no background submission or automatic retry.
+- Check the returned references and validity before dispatch. IRN success can occur without an e-way number. Verify the transport status in NIC first. Reopen the invoice to print the returned IRN, acknowledgement, signed QR and any e-way number. The app compares returned invoice identity and total, but does not independently verify the digital signature. Verify with the official tools.
+- If a response is lost, check NIC before taking any further action. Unresolved requests remain in the local SQLite database and block repeat submission. Release only after confirming NIC issued nothing. If NIC issued a document, do not release or resubmit. Reconcile with NIC and your accountant. Existing posted invoices support manual reference recording. Automatic recovery of an issued but unposted sale, cancellation and validity extensions are outside this build. Restoring an old backup does not cancel government records.
+
+### API references
+
+[NIC IRP authentication](https://einv-apisandbox.nic.in/version1.04/authentication.html) · [Generate IRN](https://einv-apisandbox.nic.in/version1.03/generate-irn.html) · [E-way by IRN](https://einv-apisandbox.nic.in/version1.03/ewaybill-generation-irn.html) · [EWB authentication](https://docs.ewaybillgst.gov.in/apidocs/version1.03/authenticationV1.03.html) · [EWB generation](https://docs.ewaybillgst.gov.in/apidocs/version1.03/generate-eway-bill.html)
 
 ## Phase 17 · GST JSON preparation
 
@@ -18,7 +41,7 @@ Select a sale under Export document. Complete address details, cities and six-di
 
 - E-invoice produces a version 1.1 B2B invoice array. E-invoice + transport adds road transport details. Check tax-inclusive pricing, discount allocation, rounding, unit codes, eligibility and registration deadlines with your authorized IRP.
 - E-way bill prepares an outward road supply of goods using the bulk draft format. Check destination, vehicle, distance and transporter requirements. Use the IRP route where required. Service-only, mixed goods and services, multi-leg transport and third-party dispatch require separate review.
-- For an unposted registered sale, an owner or manager can open Payment → Prepare e-invoice JSON. The number is provisional. This action reserves nothing, posts nothing and does not bypass the external IRN restriction. Do not register a provisional number. The existing mandatory IRN setting still blocks local finalization. Signed response import and automatic finalization are not included.
+- For an unposted registered sale, an owner or manager can open Payment → E-invoice · NIC / JSON. The number is provisional. This action reserves nothing, posts nothing and does not bypass the external IRN restriction. Do not register a provisional number. Use NIC Direct above to issue and post a registered sale.
 - Owners may record externally issued references against already posted sales. These are manual, audited annotations. A format check cannot authenticate a number. Address and vehicle edits in the export screen apply only to the draft.
 
 Use the [GST portal](https://www.gst.gov.in/), [authorized IRP directory](https://einvoice.gst.gov.in/) and [e-way bill portal](https://ewaybillgst.gov.in/) to verify the applicable process. Store exports securely.
@@ -162,7 +185,7 @@ Settle or review held orders before upgrading. Older orders lack kitchen change 
 
 ## Start here
 
-Run Omega-Books-2.5-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
+Run Omega-Books-2.6-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
 
 Try Orbit Electronics in Demo. Click the company name at the bottom left, choose Create new company, enter a unique name and owner credentials. Keep your password safe. Each company has a separate set of records within one local SQLite file. Anyone with access to the Windows profile may be able to read these files. Use a protected Windows account and encrypted disk. Demo is open to all users.
 
@@ -185,9 +208,9 @@ Try Orbit Electronics in Demo. Click the company name at the bottom left, choose
 
 ## Preview limits
 
-Use test data until Windows, printer, backup, security and statutory checks are complete. No GST filing, automated rate validation, IRN registration, signed QR or e-way bill generation. The optional external IRN flag only blocks sales to customers with a GSTIN. Check legal obligations independently. UPI QR encodes payment instructions only. Verify funds separately. Financial statements are drafts for management review. No statutory certification, payroll or online sync.
+Use test data until Windows, printer, backup, security and statutory checks are complete. GST return filing and automated tax rate validation remain external. NIC Direct requires authorized API access and an internet connection. Check legal obligations independently. UPI QR encodes payment instructions only. Verify funds separately. Financial statements are drafts for management review. No statutory certification, payroll or online sync.
 
-New Manufacturer and Restaurant companies start with the matching module enabled. Owners can enable both under Settings. Existing companies retain both by default. Batch and serial control, warehouse transfers and price lists are optional. Equal-share restaurant splits and retrospective supplier advance allocation are unavailable. Templates use structured controls and do not support drag-and-drop positioning. No native XLSX, 50,000-item performance guarantee or statutory certification. Records use transactional JSON snapshots per company in SQLite. Large datasets and many images may slow saving.
+New Manufacturer and Restaurant companies start with the matching module enabled. Owners can enable both under Settings. Existing companies retain both by default. Batch and serial control, warehouse transfers and price lists are optional. Equal-share restaurant splits and retrospective supplier advance allocation are unavailable. Templates use structured controls and do not support drag-and-drop positioning. No 50,000-item performance guarantee or statutory certification. Records use transactional JSON snapshots per company in SQLite. Large datasets and many images may slow saving.
 
 ## Developer notes
 

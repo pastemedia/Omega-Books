@@ -269,14 +269,53 @@ else
       db.exec("begin immediate");
       try {
         fn();
+        if (
+          id &&
+          db
+            .prepare("select 1 from sqlite_master where name='nic_requests'")
+            .get()
+        ) {
+          const reserved = db
+            .prepare(
+              "select number from nic_requests where company=? and draft=1 and result is null",
+            )
+            .all(id);
+          if (
+            reserved.length &&
+            get()?.docs.some((d) => reserved.some((r) => r.number === d.no))
+          )
+            throw Error("Sale number awaiting NIC reconciliation");
+        }
         db.exec("commit");
       } catch (e) {
         db.exec("rollback");
         throw e;
       }
     }
+    let nicBusy = false;
+    const nic = require("./nic-desk.cjs")({
+      db,
+      dialog,
+      w,
+      storage: require("electron").safeStorage,
+      root: app.getPath("userData"),
+      log,
+      transaction,
+      daily,
+    });
     ipcMain.handle("desk", async (e, m, a, b, c, d) => {
       if (e.senderFrame !== w.webContents.mainFrame) throw Error("Denied");
+      if (nicBusy) throw Error("NIC request in progress. Please wait.");
+      if (m.startsWith("nic")) {
+        if (role !== "Owner" || id === "Demo")
+          throw Error("NIC requires a signed-in business owner");
+        nicBusy = true;
+        try {
+          return await nic(id, user, get(), m, a);
+        } finally {
+          nicBusy = false;
+        }
+      }
       if (m === "list" || m === "open") endDisplay();
       if (m === "list") {
         role = null;

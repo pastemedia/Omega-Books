@@ -37,8 +37,18 @@ const { _electron } = require("playwright-core"),
     );
     await p.click('aside button:has-text("Settings")');
     await p.getByLabel("Restaurant module").check();
+    await p.getByLabel("GSTIN", { exact: true }).fill("14AAAAA0000A1Z9");
     await p.click("#submit");
     await p.waitForSelector('aside button:has-text("Restaurant")');
+    await p.click('aside button:has-text("GST")');
+    await p.getByRole("button", { name: "NIC Direct", exact: true }).click();
+    await p.getByLabel("Generate IRN URL").waitFor();
+    await p.getByLabel("Generate EWB URL").waitFor();
+    assert.equal(
+      await p.getByLabel("NIC environment").first().inputValue(),
+      "Test",
+    );
+    await p.screenshot({ path: "/tmp/nic26.png" });
     await p.click('aside button:has-text("Inventory")');
     await p.click("header .primary");
     await p.locator("dialog input").first().fill("Test");
@@ -142,6 +152,10 @@ const { _electron } = require("playwright-core"),
     const clerk = await call("open", "Acme", "Clerk", "testing77");
     assert.equal(clerk.role, "Cashier");
     await assert.rejects(call("backup"));
+    await assert.rejects(
+      call("nicStatus", { environment: "Live", service: "IRP" }),
+      /owner/,
+    );
     await assert.rejects(call("schedule", 1));
     await assert.rejects(
       call("finance", data.rev, { type: "lock", date: "2025-05-01" }),

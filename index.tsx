@@ -640,9 +640,31 @@ function App() {
       return flash("Managers and owners can edit parties");
     modal("Party", i);
   }
+  function nicControls(sale?) {
+    if (!desk || demo || !owner) return null;
+    return {
+      sale,
+      rev: db.rev,
+      done: (r) => {
+        D(r.data);
+        if (sale) {
+          X(blank());
+          Q("");
+          S(0);
+          B("");
+          focus("#search");
+        }
+        flash(
+          r.warning ||
+            "NIC issued · " + [r.irn, r.eway].filter(Boolean).join(" · "),
+        );
+      },
+    };
+  }
   function preview(d) {
     modal("Print preview", {
       ...d,
+      nicResult: db.finance?.portal?.[d.id],
       ...(d.kind === "Purchase order"
         ? { approvalStatus: orderStatus(db, d).status }
         : {}),
@@ -2456,11 +2478,7 @@ function App() {
                   ["gst", "GSTIN"],
                   ["tax", "Tax scheme", ["Regular", "Composition", "Non-GST"]],
                   ["inclusive", "Prices include tax", "checkbox"],
-                  [
-                    "irn",
-                    "Require external IRN for registered customers",
-                    "checkbox",
-                  ],
+                  ["irn", "Require IRN for registered customers", "checkbox"],
                   ["paper", "Fallback paper", papers],
                   ["template", "Fallback template", templates],
                   ["upi", "UPI ID"],
@@ -2781,7 +2799,8 @@ function App() {
       ) : (
         <p>No held bills</p>
       );
-    if (popup === "IRP preview") return <Supply d={v} Form={Form} draft />;
+    if (popup === "IRP preview")
+      return <Supply nic={nicControls(x)} d={v} Form={Form} draft />;
     if (popup === "Payment")
       return (
         <>
@@ -2795,7 +2814,7 @@ function App() {
                   run(() => modal("IRP preview", irpPreview(db, x)))
                 }
               >
-                Prepare e-invoice JSON
+                E-invoice · NIC / JSON
               </button>
             )}
           {!!calc.reward?.gift && (
@@ -3458,6 +3477,7 @@ function App() {
                 />
               ) : ["Accounts", "GST"].includes(page) ? (
                 <Accounts
+                  nic={nicControls()}
                   Form={Form}
                   key={page}
                   db={db}

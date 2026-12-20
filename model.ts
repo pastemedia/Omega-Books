@@ -190,6 +190,10 @@ export function production(x, items) {
 export function post(db: any, x: any) {
   return prepareDocument(db, x, false);
 }
+export function nicCandidate(db: any, x: any) {
+  if (x.kind !== "Sale") throw Error("Choose a sale");
+  return prepareDocument(db, x, true);
+}
 export function irpPreview(db: any, x: any) {
   if (x.kind !== "Sale") throw Error("Choose a sale");
   return prepareDocument(db, x, true).docs[0];
@@ -242,7 +246,7 @@ function prepareDocument(db: any, x: any, previewOnly: boolean) {
   if (!x.date) throw Error("Date required");
   if (!previewOnly && db.settings.irn && k === "Sale" && person?.gst)
     throw Error(
-      "IRN required. Use a proforma and complete registration externally.",
+      "IRN required. Ask the owner to use Payment → E-invoice → NIC Direct.",
     );
   const gift = t.reward?.gift || 0;
   const paid =
