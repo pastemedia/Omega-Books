@@ -183,3 +183,112 @@ test("purchase cost averages opening value and discounted net amount", () => {
   assert.equal(n.items[0].cost, 1200);
   assert.equal(n.items[0].stock, 40);
 });
+const {
+  orderAction,
+  splitOrder,
+  kitchenChanges,
+  guardTable,
+} = require("./app/logic.cjs");
+const dine = {
+  ...blank(),
+  table: "Table 1",
+  lines: [{ ...db.items[0], qty: 3 }],
+};
+const act = (type, order = dine, extra = {}) => ({
+  type,
+  order,
+  now: Date.now(),
+  id: crypto.randomUUID(),
+  ...extra,
+});
+test("kitchen deltas, duplicate ticket rejection and cancellation", () => {
+  const first = orderAction(db, act("ticket"));
+  assert.equal(first.docs[0].lines[0].qty, 3);
+  assert.throws(
+    () => orderAction(first, act("ticket", first.held[0])),
+    /No kitchen changes/,
+  );
+  const updated = { ...first.held[0], lines: [{ ...dine.lines[0], qty: 1 }] };
+  const second = orderAction(first, act("ticket", updated));
+  assert.equal(second.docs[0].lines[0].qty, 2);
+  assert.equal(second.docs[0].lines[0].cancel, true);
+  const third = orderAction(
+    second,
+    act("void", second.held[0], { reason: "guest left" }),
+  );
+  assert.equal(third.held.length, 0);
+  assert.equal(third.items[0].stock, 30);
+  assert.equal(third.docs[0].lines[0].cancel, true);
+  assert.equal(third.docs[0].note, "guest left");
+});
+test("split discounted sale reconciles totals, invoice IDs and inventory without duplicate kitchen tickets", () => {
+  const draft = { ...dine, discount: 30 };
+  const first = orderAction(db, act("ticket", draft));
+  const split = orderAction(
+    first,
+    act("split", first.held[0], { counts: { a: 1 }, method: "Card" }),
+  );
+  assert.equal(split.held[0].lines[0].qty, 2);
+  assert.equal(split.docs[0].total, 10620);
+  assert.equal(split.items[0].stock, 29);
+  assert.deepEqual(kitchenChanges(split.held[0]), []);
+  const final = post(split, split.held[0]);
+  assert.equal(final.held.length, 0);
+  assert.equal(final.items[0].stock, 27);
+  assert.equal(
+    final.docs[0].total + final.docs[1].total,
+    calculate(draft, db.settings).total,
+  );
+  assert.notEqual(final.docs[0].no, final.docs[1].no);
+});
+test("empty, excessive and full-order splits cannot post", () => {
+  for (const qty of [-1, 0, 3, 4])
+    assert.throws(() => splitOrder(db, dine, { a: qty }));
+});
+test("table transfer refuses collisions and releases old table", () => {
+  const first = orderAction(db, act("ticket"));
+  assert.throws(() => guardTable(first, { ...dine, id: "another" }));
+  const moved = orderAction(
+    first,
+    act("move", first.held[0], { to: "Table 2" }),
+  );
+  assert.equal(moved.held[0].table, "Table 2");
+  guardTable(moved, { ...dine, id: "another" });
+  assert.throws(() => orderAction(moved, act("move", dine, { to: "Table 2" })));
+});
+test("distinct orders cannot move to an occupied table", () => {
+  const order = orderAction(db, act("ticket"));
+  const another = orderAction(
+    order,
+    act("ticket", { ...dine, table: "Table 2", id: "guest2" }),
+  );
+  assert.throws(
+    () => orderAction(another, act("move", another.held[0], { to: "Table 1" })),
+    /occupied/,
+  );
+});
+test("a kitchen instruction edit cancels and replaces the prior line", () => {
+  const changes = kitchenChanges({
+    ...dine,
+    sent: dine.lines,
+    lines: [{ ...dine.lines[0], instruction: "No salt" }],
+  });
+  assert.deepEqual(
+    changes.map((l) => l.cancel),
+    [true, false],
+  );
+  assert.equal(changes[1].instruction, "No salt");
+});
+test("net tender splits exclude change and nonfinancial records", () => {
+  const { tenderTotals } = require("./app/logic.cjs");
+  const n = post(db, { ...x, paid: 120, secondary: "Card", second: 50 });
+  assert.deepEqual(
+    tenderTotals([
+      ...n.docs,
+      { kind: "Expense", paid: 800, method: "Cash" },
+      { kind: "KOT", paid: 700, method: "Cash" },
+    ]),
+    { Cash: 6000, Card: 5000, Bank: 0, UPI: 0 },
+  );
+  assert.throws(() => post(db, { ...x, secondary: "Cash", second: 50 }));
+});

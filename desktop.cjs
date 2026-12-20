@@ -124,6 +124,29 @@ const { _electron } = require("playwright-core"),
     await call("save", order, "Production");
     assert.equal(order.items[1].cost, 500);
     assert.equal(order.items[0].stock, 5);
+    const held = { ...blank(), table: "Table 2", lines: [{ ...part, qty: 3 }] };
+    const sent = await call("order", order.rev, {
+      type: "ticket",
+      order: held,
+    });
+    assert.equal(sent.docs[0].kind, "KOT");
+    const partial = await call("order", sent.rev, {
+      type: "split",
+      order: sent.held[0],
+      counts: { [part.id]: 1 },
+      method: "Cash",
+    });
+    assert.equal(partial.items[0].stock, 4);
+    await assert.rejects(
+      call("order", sent.rev, {
+        type: "split",
+        order: sent.held[0],
+        counts: { [part.id]: 1 },
+        method: "Cash",
+      }),
+    );
+    const reopened = await call("open", "Acme", "Owner", "secret77");
+    assert.equal(reopened.data.held[0].lines[0].qty, 2);
     const original = fs.readFileSync(file, "utf8");
     fs.writeFileSync(
       file,

@@ -1,4 +1,4 @@
-const { post, types } = require("./logic.cjs");
+const { post, types, orderAction, guardTable } = require("./logic.cjs");
 const { app, BrowserWindow, ipcMain, dialog } = require("electron"),
   fs = require("fs"),
   path = require("path"),
@@ -184,6 +184,37 @@ else
         return { data: get(), role, user };
       }
       if (!role) throw Error("Sign in");
+      if (m === "order") {
+        const old = get();
+        if (old.rev !== a)
+          throw Error("Reopen the company to refresh this order");
+        const next = orderAction(old, {
+          ...b,
+          id: crypto.randomUUID(),
+          now: Date.now(),
+        });
+        next.rev = old.rev + 1;
+        daily();
+        transaction(() => {
+          db.prepare("update books set data=? where id=?").run(
+            JSON.stringify(next),
+            id,
+          );
+          log(
+            [
+              b.type,
+              b.order.table,
+              b.to,
+              b.stage,
+              b.reason,
+              next.docs.length > old.docs.length ? next.docs[0].no : null,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          );
+        });
+        return next;
+      }
       if (m === "save") {
         const old = get();
         if (
@@ -212,6 +243,7 @@ else
           const doc = a.docs[0];
           if (doc.kind !== b || !same(a.docs.slice(1), old.docs))
             throw Error("History cannot be edited");
+          if (b === "Sale") guardTable(old, doc);
           const checked = post(old, { ...doc, paid: doc.paid / 100 });
           if (
             !same(checked.items, a.items) ||
@@ -238,6 +270,7 @@ else
           (b !== "Inventory" && !same(a.items, old.items))
         )
           throw Error("Unexpected changes");
+        if (b === "Hold" && a.held[0]) guardTable(old, a.held[0]);
         daily();
         transaction(() => {
           db.prepare("update books set data=? where id=?").run(

@@ -24,14 +24,20 @@ __export(model_exports, {
   calculate: () => calculate,
   cash: () => cash,
   date: () => date,
+  diningTable: () => diningTable,
   fresh: () => fresh,
+  guardTable: () => guardTable,
+  kitchenChanges: () => kitchenChanges,
   money: () => money,
+  orderAction: () => orderAction,
   paise: () => paise,
   payable: () => payable,
   post: () => post,
   production: () => production,
+  splitOrder: () => splitOrder,
   stockHistory: () => stockHistory,
   sum: () => sum,
+  tenderTotals: () => tenderTotals,
   types: () => types,
   uid: () => uid
 });
@@ -203,7 +209,7 @@ function post(db, x) {
       "IRN required. Use a proforma and complete registration externally."
     );
   const paid = x.method === "Credit" ? 0 : x.paid === "" ? t.total : paise(x.paid);
-  if (!Number.isSafeInteger(paid) || paid < 0 || paise(x.second) < 0 || paise(x.second) > Math.min(paid, t.total))
+  if (!Number.isSafeInteger(paid) || paid < 0 || !Number.isSafeInteger(paise(x.second)) || paise(x.second) < 0 || paise(x.second) > Math.min(paid, t.total))
     throw Error("Invalid payment");
   if (!person && (["Receipt", "Supplier payment"].includes(k) || paid < t.total))
     throw Error("Choose a party");
@@ -217,7 +223,7 @@ function post(db, x) {
   }
   if (cash.includes(k) && (x.method === "Credit" || paid !== t.total || x.lines.length))
     throw Error("Record the actual payment amount in full");
-  if (x.method === "UPI" && +x.second)
+  if (+x.second && (x.method === (x.secondary || "UPI") || !["Cash", "Card", "Bank", "UPI"].includes(x.secondary || "UPI")))
     throw Error("Choose a different primary method for split payments");
   const allocations = allocate(db.docs, x, t.total);
   const movements = [];
@@ -406,6 +412,167 @@ function fresh(name, demo = false) {
   }
   return db;
 }
+var diningTable = (s) => /^Table [1-9]\d*$/.test(s);
+function guardTable(db, x) {
+  if (x.kind !== "Sale" || !diningTable(x.table)) return;
+  if (db.held.some(
+    (h) => h.kind === "Sale" && h.id !== x.id && h.table === x.table
+  ))
+    throw Error("Table occupied. Recall its order first.");
+}
+function kitchenChanges(x) {
+  const before = new Map((x.sent || []).map((l) => [l.id, l]));
+  const changes = [];
+  for (const l of x.lines) {
+    const old = before.get(l.id);
+    if (old && (old.instruction || "") !== (l.instruction || "")) {
+      changes.push({ ...old, cancel: true }, { ...l, cancel: false });
+      before.delete(l.id);
+      continue;
+    }
+    const q = units(l.qty - (old?.qty || 0));
+    if (q) changes.push({ ...l, qty: Math.abs(q), cancel: q < 0 });
+    before.delete(l.id);
+  }
+  for (const old of before.values()) changes.push({ ...old, cancel: true });
+  return changes;
+}
+function checkOrder(db, x) {
+  if (x.kind !== "Sale" || !x.id || db.docs.some((d) => d.id === x.id))
+    throw Error("Select an open sale");
+  const saved = db.held.find((h) => h.id === x.id);
+  if (saved && diningTable(saved.table) && saved.table !== x.table)
+    throw Error("Table changed. Recall the current order.");
+  guardTable(db, x);
+  calculate(x, db.settings);
+  for (const l of x.lines)
+    if (units(l.qty) !== l.qty || !db.items.some((i) => i.id === l.id))
+      throw Error("Check product and quantity");
+}
+function splitOrder(db, x, counts) {
+  checkOrder(db, x);
+  if (x.sent?.length && kitchenChanges(x).length)
+    throw Error("Send outstanding kitchen changes before splitting");
+  const selected = [], rest = [];
+  for (const line of x.lines) {
+    const qty = Number(counts[line.id] || 0);
+    if (!Number.isFinite(qty) || qty < 0 || qty > line.qty || units(qty) !== qty)
+      throw Error("Check the selected quantities");
+    if (qty) selected.push({ ...line, qty });
+    if (qty < line.qty) rest.push({ ...line, qty: units(line.qty - qty) });
+  }
+  if (!selected.length || !rest.length)
+    throw Error("Choose part of the order and leave at least one item");
+  const gross = (lines) => sum(lines, (l) => Math.round(l.qty * l.price));
+  const total = gross(selected) + gross(rest);
+  const discount = paise(x.discount);
+  const share = total ? Math.round(discount * gross(selected) / total) : 0;
+  const bill = {
+    ...x,
+    lines: selected,
+    discount: share / 100,
+    sent: [],
+    parentOrder: x.id
+  };
+  const remaining = {
+    ...x,
+    lines: rest,
+    discount: (discount - share) / 100,
+    paid: "",
+    method: "Cash",
+    second: 0,
+    sent: x.sent?.length ? rest : []
+  };
+  const original = calculate(x, db.settings).total;
+  if (calculate(bill, db.settings).total + calculate(remaining, db.settings).total !== original)
+    throw Error(
+      "Rounding changes this total. Select different quantities or settle together."
+    );
+  return { bill, remaining };
+}
+function orderAction(db, op) {
+  const { order: x, type, now, id } = op;
+  checkOrder(db, x);
+  const kept = db.held.filter((h) => h.id !== x.id);
+  const base = { ...x, opened: x.opened || now };
+  function store(h) {
+    return { ...db, held: [h, ...kept] };
+  }
+  if (["move", "stage"].includes(type) && !db.held.some((h) => h.id === x.id))
+    throw Error("Recall an open table");
+  if (type === "move") {
+    if (!diningTable(op.to) || +op.to.slice(6) > (db.settings.tables || 10) || op.to === x.table)
+      throw Error("Choose a different available table");
+    const moved = { ...base, table: op.to };
+    guardTable(db, moved);
+    return store(moved);
+  }
+  if (type === "stage") {
+    if (!["Preparing", "Ready", "Served"].includes(op.stage))
+      throw Error("Invalid order status");
+    return store({ ...base, stage: op.stage });
+  }
+  if (type === "split") {
+    const { bill, remaining } = splitOrder(db, base, op.counts);
+    if (!["Cash", "UPI", "Card", "Bank"].includes(op.method))
+      throw Error("Choose payment method");
+    const result2 = post(db, {
+      ...bill,
+      id,
+      method: op.method,
+      paid: "",
+      second: 0
+    });
+    result2.docs[0].time = now;
+    return { ...result2, held: [remaining, ...kept] };
+  }
+  if (type !== "ticket" && type !== "void") throw Error("Unknown operation");
+  const voided = type === "void";
+  if (voided && !op.reason?.trim()) throw Error("Enter a cancellation reason");
+  const lines = kitchenChanges(voided ? { ...x, lines: [] } : x);
+  if (!lines.length) {
+    if (voided) return { ...db, held: kept };
+    throw Error(
+      "No kitchen changes. Reprint from Restaurant history if needed."
+    );
+  }
+  const result = post(db, {
+    ...blank("KOT"),
+    id,
+    date: x.date,
+    table: x.table,
+    lines,
+    note: voided ? op.reason : x.note,
+    orderId: x.id,
+    guests: x.guests
+  });
+  result.docs[0].time = now;
+  const next = {
+    ...base,
+    sent: x.lines,
+    stage: "Preparing",
+    lastTicket: result.docs[0].no
+  };
+  return {
+    ...result,
+    held: voided || !x.lines.length ? kept : [next, ...kept]
+  };
+}
+function tenderTotals(docs) {
+  const totals = { Cash: 0, UPI: 0, Card: 0, Bank: 0 };
+  for (const d of docs) {
+    const sign = ["Sale", "Receipt", "Purchase return"].includes(d.kind) ? 1 : ["Sales return", "Purchase", "Expense", "Supplier payment"].includes(
+      d.kind
+    ) ? -1 : 0;
+    if (!sign || !d.paid) continue;
+    const extra = paise(d.second || 0);
+    if (Object.hasOwn(totals, d.method))
+      totals[d.method] += sign * (d.paid - extra);
+    if (extra && Object.hasOwn(totals, d.secondary || "UPI"))
+      totals[d.secondary || "UPI"] += sign * extra;
+  }
+  return totals;
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   balances,
@@ -413,14 +580,20 @@ function fresh(name, demo = false) {
   calculate,
   cash,
   date,
+  diningTable,
   fresh,
+  guardTable,
+  kitchenChanges,
   money,
+  orderAction,
   paise,
   payable,
   post,
   production,
+  splitOrder,
   stockHistory,
   sum,
+  tenderTotals,
   types,
   uid
 });

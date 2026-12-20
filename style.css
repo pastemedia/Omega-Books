@@ -803,3 +803,77 @@ output {
   width: 36px;
   height: 36px;
 }
+.floor {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 12px;
+  margin: 16px 0 24px;
+}
+.ticket,
+.floor .free {
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  min-height: 138px;
+  background: var(--bg);
+}
+.floor .free {
+  flex-direction: column;
+  gap: 8px;
+}
+.free svg.lucide {
+  color: var(--muted);
+  width: 23px;
+  height: 23px;
+}
+.floor .ticket {
+  background: var(--wash);
+  border-color: var(--accent);
+  padding: 10px;
+}
+.ticket .seat {
+  display: block;
+  width: 100%;
+  background: none;
+  box-shadow: none;
+  border: 0;
+  text-align: left;
+  padding: 3px;
+  color: var(--ink);
+}
+.ticket strong {
+  font-size: 20px;
+  margin: 7px 0;
+}
+.ticket small {
+  max-width: 165px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  margin-bottom: 4px;
+}
+.ticket > .row button,
+.actions button {
+  font-size: 12px;
+  padding: 7px;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0;
+}
+.splitline {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+}
+.splitline input {
+  width: 100px;
+}
+.floor .free:hover {
+  background: var(--wash);
+}
+.line .instruction {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+}

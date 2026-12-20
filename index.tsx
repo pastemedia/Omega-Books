@@ -15,6 +15,12 @@ import {
   cash,
   blank,
   calculate,
+  tenderTotals,
+  orderAction,
+  kitchenChanges,
+  splitOrder,
+  guardTable,
+  diningTable,
   production,
   stockHistory,
   post,
@@ -437,6 +443,9 @@ function App() {
   }
   function commit(print = false) {
     run(async () => {
+      guardTable(db, x);
+      if (x.kind === "Sale" && x.sent?.length && kitchenChanges(x).length)
+        throw Error("Send the kitchen changes before checkout");
       let next = post(db, x);
       await save(next, x.kind, () => {
         X(blank());
@@ -448,24 +457,153 @@ function App() {
       });
     });
   }
-  function kitchen() {
-    if (!x.lines.length) return flash("Add items first");
+  function transact(type, options: any = {}, order = x) {
+    if (busy.current) return;
+    if (
+      ["stage", "move"].includes(type) &&
+      order.id === x.id &&
+      JSON.stringify(order) !== JSON.stringify(x)
+    )
+      return flash("Hold your changes with F6 before updating this table.");
+    busy.current = true;
     run(async () => {
-      const d = post(db, {
-        ...x,
-        id: uid(),
-        kind: "KOT",
-        paid: "",
-        method: "Cash",
-        second: 0,
-        discount: 0,
-      });
-      d.held = [x, ...db.held.filter((h) => h.id !== x.id)];
-      await save(d, "KOT", () => {
-        preview(d.docs[0]);
-        X(blank());
-      });
+      try {
+        const op = { ...options, type, order, now: Date.now(), id: uid() };
+        const next = desk
+          ? await desk("order", db.rev, op)
+          : { ...orderAction(db, op), rev: db.rev + 1 };
+        if (!desk) localStorage.books = JSON.stringify(next);
+        D(next);
+        B("");
+        if (order.id === x.id) {
+          X(blank());
+          Q("");
+          S(0);
+        }
+        if (next.docs.length > db.docs.length) preview(next.docs[0]);
+        else flash("Order updated");
+      } finally {
+        busy.current = false;
+      }
     });
+  }
+  function kitchen() {
+    if (x.kind === "Sale" && allowedKind("KOT")) transact("ticket");
+  }
+  function split() {
+    if (!x.lines.length) return flash("Add items before splitting");
+    if (x.kind === "Sale") modal("Split bill", { counts: {}, method: "Cash" });
+  }
+  function recall(h) {
+    if (
+      (x.lines.length || x.amount) &&
+      !confirm("Replace current draft? Hold it first to keep it.")
+    )
+      return;
+    X(h);
+    go(pos);
+  }
+  const orders = (db?.held || []).filter((h) => h.kind === "Sale" && h.table);
+  const tables = Array.from(
+    { length: Math.min(100, Math.max(1, Math.floor(+s.tables || 10))) },
+    (_, i) => "Table " + (i + 1),
+  );
+  function restaurant() {
+    const seats = orders.filter((o) => tables.includes(o.table));
+    function tile(h) {
+      return (
+        <div className="ticket" key={h.id}>
+          <button className="seat product" onClick={() => recall(h)}>
+            <span className="row">
+              <b>{h.table}</b>
+              <em className={h.stage === "Ready" ? "" : "due"}>
+                {h.stage || "Held"}
+              </em>
+            </span>
+            <strong>{M(heldTotal(h))}</strong>
+            <small>
+              {h.guests ? h.guests + " guests · " : ""}
+              {h.lines.length} lines ·{" "}
+              {h.opened
+                ? new Date(h.opened).toLocaleTimeString("en-IN", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })
+                : h.date}
+            </small>
+            <small>{h.lastTicket || h.note || "Open order"}</small>
+          </button>
+          <div className="row">
+            {h.stage !== "Served" && (
+              <button
+                onClick={() =>
+                  transact(
+                    "stage",
+                    { stage: h.stage === "Ready" ? "Served" : "Ready" },
+                    h,
+                  )
+                }
+              >
+                {h.stage === "Ready" ? "Mark served" : "Mark ready"}
+              </button>
+            )}
+            <button
+              title="Move table"
+              onClick={() => modal("Move table", { order: h })}
+            >
+              <I.ArrowRightLeft />
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <article>
+        <div className="row">
+          <h3>Dining room</h3>
+          <b>
+            {tables.length - new Set(seats.map((h) => h.table)).size} available
+            · {orders.length} open · {M(sum(orders, heldTotal))}
+          </b>
+        </div>
+        <div className="tabs">
+          {["Takeaway", "Delivery"].map((t) => (
+            <button key={t} onClick={() => start("Sale", t)}>
+              <I.Plus />
+              {t}
+            </button>
+          ))}
+        </div>
+        <div className="floor">
+          {tables.map((t) => {
+            const at = seats.filter((h) => h.table === t);
+            return at.length ? (
+              at.map(tile)
+            ) : (
+              <button
+                key={t}
+                className="free product"
+                onClick={() => start("Sale", t)}
+              >
+                <I.Utensils />
+                <b>{t}</b>
+                <small>Available</small>
+              </button>
+            );
+          })}
+        </div>
+        {orders.some((h) => !tables.includes(h.table)) && (
+          <>
+            <h3>Other open orders</h3>
+            <div className="floor">
+              {orders.filter((h) => !tables.includes(h.table)).map(tile)}
+            </div>
+          </>
+        )}
+        <h3>Kitchen tickets</h3>
+        <p>Open any ticket below to reprint it.</p>
+      </article>
+    );
   }
   function heldTotal(h) {
     try {
@@ -476,13 +614,20 @@ function App() {
   }
   function hold() {
     try {
+      guardTable(db, x);
       calculate(production(x, items), s);
     } catch (e) {
       return flash(e);
     }
     if (!x.lines.length && !x.amount) return flash("Add items first");
     save(
-      { ...db, held: [x, ...db.held.filter((h) => h.id !== x.id)] },
+      {
+        ...db,
+        held: [
+          { ...x, opened: x.opened || Date.now() },
+          ...db.held.filter((h) => h.id !== x.id),
+        ],
+      },
       "Hold",
       () => {
         X(blank());
@@ -593,6 +738,8 @@ function App() {
       },
     ],
     F5: ["Quantity", () => focus("#qty" + selected)],
+    "Ctrl+j": ["Kitchen changes", kitchen],
+    "Ctrl+l": ["Split bill", split],
     F6: ["Hold", hold],
     F7: ["Recall", () => modal("Held bills")],
     F8: [
@@ -710,7 +857,16 @@ function App() {
       if (keys[k]) {
         e.preventDefault();
         if (
-          ["F5", "F6", "F8", "F9", "F10", "Ctrl+Enter"].includes(k) &&
+          [
+            "Ctrl+j",
+            "Ctrl+l",
+            "F5",
+            "F6",
+            "F8",
+            "F9",
+            "F10",
+            "Ctrl+Enter",
+          ].includes(k) &&
           page !== pos
         )
           return;
@@ -768,7 +924,8 @@ function App() {
     Restaurant: ["KOT"],
   };
   function create() {
-    if (page === "Inventory") editItem();
+    if (page === "Restaurant") start("Sale", "Takeaway");
+    else if (page === "Inventory") editItem();
     else if (page === "Parties") editParty();
     else start(map[page]?.[0] || "Sale");
   }
@@ -1375,7 +1532,15 @@ function App() {
               ["date", "Date", "date"],
               ...(!cash.includes(x.kind)
                 ? [
-                    ["table", "Table / reference"],
+                    [
+                      "table",
+                      "Table / reference",
+                      "text",
+                      { readOnly: !!x.opened && diningTable(x.table) },
+                    ],
+                    ...(x.kind === "Sale" && x.table
+                      ? [["guests", "Guests", "number", { min: 1, step: 1 }]]
+                      : []),
                     ["inter", "Interstate", "checkbox"],
                   ]
                 : []),
@@ -1428,6 +1593,15 @@ function App() {
                   className={"line " + (selected === j ? "chosen" : "")}
                 >
                   <b>{l.name}</b>
+                  {x.kind === "Sale" && x.table && allowedKind("KOT") && (
+                    <input
+                      className="instruction"
+                      placeholder="Kitchen instructions"
+                      aria-label={"Instructions for " + l.name}
+                      value={l.instruction || ""}
+                      onChange={(e) => line(j, { instruction: e.target.value })}
+                    />
+                  )}
                   {making &&
                     calc.lines?.[j]?.inputs.map((part, n) => (
                       <small key={n}>
@@ -1487,11 +1661,24 @@ function App() {
               </div>
             </>
           )}
-          {x.kind === "Sale" && allowedKind("KOT") && (
-            <button onClick={kitchen}>
-              <I.Utensils />
-              Kitchen ticket & hold
-            </button>
+          {x.kind === "Sale" && (
+            <div className="actions">
+              {allowedKind("KOT") && (
+                <button onClick={kitchen}>
+                  <I.Utensils />
+                  {x.sent?.length ? "Send changes" : "Kitchen ticket"} · Ctrl J
+                </button>
+              )}
+              <button onClick={split}>
+                <I.Split />
+                Split bill · Ctrl L
+              </button>
+              {(x.lines.length > 0 || x.sent?.length > 0) && (
+                <button onClick={() => modal("Cancel order")}>
+                  Cancel order
+                </button>
+              )}
+            </div>
           )}
           <h2 className="row">
             Total <span>{calc.error || M(calc.total)}</span>
@@ -1548,6 +1735,8 @@ function App() {
                   "Current due",
                   "Applied to",
                   "Method",
+                  "Second method",
+                  "Second amount",
                 ],
                 ...a.map((d) => [
                   d.no,
@@ -1566,6 +1755,8 @@ function App() {
                     ?.map((p) => p.no + " " + p.amount / 100)
                     .join(", "),
                   d.method,
+                  d.second ? d.secondary || "UPI" : "",
+                  d.second || 0,
                 ]),
               ])
             }
@@ -1588,6 +1779,32 @@ function App() {
             </button>
           ))}
         </div>
+        {page === "Reports" && (
+          <>
+            <div className="row">
+              <h3>Net payments by method</h3>
+              <button
+                onClick={() => {
+                  Q("");
+                  F({ from: today, to: today });
+                }}
+              >
+                Today's closing
+              </button>
+            </div>
+            <div className="tabs">
+              {Object.entries(tenderTotals(a)).map(([method, n]) => (
+                <span key={method}>
+                  {method} <b>{M(n)}</b>
+                </span>
+              ))}
+            </div>
+            <small>
+              Filtered receipts less payouts, expenses and refunds. Excludes
+              opening cash.
+            </small>
+          </>
+        )}
         {page === "Reports" && (
           <p>
             Net sales {M(net("Sale") - net("Sales return"))} · Purchases{" "}
@@ -1725,6 +1942,12 @@ function App() {
                   ],
                   ["manufacturing", "Manufacturing module", "checkbox"],
                   ["restaurant", "Restaurant module", "checkbox"],
+                  [
+                    "tables",
+                    "Dining tables (1–100)",
+                    "number",
+                    { min: 1, max: 100, step: 1, placeholder: "10" },
+                  ],
                   ["address", "Address"],
                   ["state", "State"],
                   ["gst", "GSTIN"],
@@ -1878,6 +2101,100 @@ function App() {
   }
   const required = { required: true };
   function dialogBody() {
+    if (popup === "Cancel order")
+      return (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            transact("void", { reason: v.reason });
+          }}
+        >
+          <p>
+            Remove this order without charging or changing stock. Previously
+            sent items will get a cancellation ticket.
+          </p>
+          <Form
+            v={v}
+            set={V}
+            fields={[["reason", "Reason", "text", required]]}
+          />
+          <button>Confirm cancellation</button>
+        </form>
+      );
+    if (popup === "Move table")
+      return (
+        <>
+          <p>Move {v.order.table} to a free table.</p>
+          <div className="tabs">
+            {tables
+              .filter((t) => !orders.some((h) => h.table === t))
+              .map((t) => (
+                <button
+                  key={t}
+                  onClick={() => transact("move", { to: t }, v.order)}
+                >
+                  {t}
+                </button>
+              ))}
+            {tables.every((t) => orders.some((h) => h.table === t)) &&
+              "No free tables"}
+          </div>
+        </>
+      );
+    if (popup === "Split bill") {
+      let part: any,
+        error = "";
+      try {
+        part = splitOrder(db, x, v.counts);
+      } catch (e) {
+        error = e.message;
+      }
+      return (
+        <>
+          <p>
+            Enter quantities for this guest. Remaining items stay on hold. The
+            discount is shared by item value.
+          </p>
+          {x.lines.map((l) => (
+            <label className="row splitline" key={l.id}>
+              <b>
+                {l.name} · {l.qty} available
+              </b>
+              <input
+                aria-label={"Bill " + l.name}
+                type="number"
+                min="0"
+                max={l.qty}
+                step=".001"
+                placeholder="0"
+                value={v.counts[l.id] ?? ""}
+                onChange={(e) =>
+                  V({ ...v, counts: { ...v.counts, [l.id]: e.target.value } })
+                }
+              />
+            </label>
+          ))}
+          <Form
+            v={v}
+            set={V}
+            fields={[
+              ["method", "Payment method", ["Cash", "UPI", "Card", "Bank"]],
+            ]}
+          />
+          {part ? (
+            <>
+              <p>Remaining {M(calculate(part.remaining, s).total)}</p>
+              <button className="primary" onClick={() => transact("split", v)}>
+                Charge {M(calculate(part.bill, s).total)} & preview
+              </button>
+            </>
+          ) : (
+            <p>{error}</p>
+          )}
+        </>
+      );
+    }
+
     if (popup === "Search") {
       let a = filter(commands, v.query).slice(0, 40);
       return (
@@ -1965,9 +2282,7 @@ function App() {
             className="result"
             key={h.id}
             onClick={() => {
-              if (x.lines.length && !confirm("Replace draft?")) return;
-              X(h);
-              go(pos);
+              recall(h);
             }}
           >
             {h.kind} · {h.table || h.date} · {h.lines.length} items{" "}
@@ -1981,9 +2296,46 @@ function App() {
       return (
         <>
           <h2>{M(calc.total)}</h2>
+          {x.kind === "Sale" && (
+            <div className="tabs">
+              {[
+                ...new Set([
+                  calc.total,
+                  ...[10000, 50000, 100000].map(
+                    (n) => Math.ceil(calc.total / n) * n,
+                  ),
+                ]),
+              ].map((n) => (
+                <button
+                  key={n}
+                  onClick={() =>
+                    X({
+                      ...x,
+                      method: "Cash",
+                      paid: n / 100,
+                      second: 0,
+                      secondary: "UPI",
+                    })
+                  }
+                >
+                  {n === calc.total ? "Exact cash" : M(n)}
+                </button>
+              ))}
+            </div>
+          )}
           <Form
             v={x}
-            set={X}
+            set={(n) =>
+              X(
+                n.method === x.method
+                  ? n
+                  : {
+                      ...n,
+                      second: 0,
+                      secondary: n.method === "UPI" ? "Cash" : "UPI",
+                    },
+              )
+            }
             fields={[
               [
                 "method",
@@ -1998,7 +2350,23 @@ function App() {
                 "number",
                 { disabled: x.method === "Credit" || cash.includes(x.kind) },
               ],
-              ["second", "Of which via UPI ₹", "number"],
+              ...(x.method === "Credit"
+                ? []
+                : [
+                    [
+                      "secondary",
+                      "Second method",
+                      [
+                        ...new Set([
+                          x.method === "UPI" ? "Cash" : "UPI",
+                          ...methods.filter(
+                            (m) => m !== x.method && m !== "Credit",
+                          ),
+                        ]),
+                      ],
+                    ],
+                    ["second", "Included in tendered ₹", "number"],
+                  ]),
             ]}
           />
           <p>
@@ -2395,7 +2763,9 @@ function App() {
                   ? "New item"
                   : page === "Parties"
                     ? "New party"
-                    : "New " + (map[page]?.[0] || "invoice").toLowerCase()}
+                    : page === "Restaurant"
+                      ? "New takeaway"
+                      : "New " + (map[page]?.[0] || "invoice").toLowerCase()}
               </button>
             </header>
             <main key={page}>
@@ -2440,43 +2810,7 @@ function App() {
                 </article>
               ) : (
                 <>
-                  {page === "Restaurant" && (
-                    <article>
-                      <h3>Open a table or order</h3>
-                      <div className="grid">
-                        {[
-                          ...Array.from(
-                            { length: 10 },
-                            (_, i) => "Table " + (i + 1),
-                          ),
-                          "Takeaway",
-                          "Delivery",
-                        ].map((t) => {
-                          let h = db.held.find((h) => h.table === t);
-                          return (
-                            <button
-                              key={t}
-                              className={h ? "active" : ""}
-                              onClick={() => {
-                                if (h) {
-                                  if (
-                                    x.lines.length &&
-                                    !confirm("Replace current draft?")
-                                  )
-                                    return;
-                                  X(h);
-                                  go(pos);
-                                } else start("Sale", t);
-                              }}
-                            >
-                              <I.Utensils />
-                              {t} {h ? "· Held" : ""}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </article>
-                  )}
+                  {page === "Restaurant" && restaurant()}
                   {reports()}
                 </>
               )}
@@ -2551,14 +2885,20 @@ function Invoice({ d, balance }) {
                 : "Invoice"
             : d.kind}
       </h3>
-      {d.no} · {d.date} {d.table}
+      {d.no} · {d.date} {d.table} {d.guests && " · " + d.guests + " guests"}{" "}
+      {k && new Date(d.time).toLocaleTimeString("en-IN")}
       <p>
         {d.person?.name || "Walk-in"} {d.person?.address} {d.person?.gst}
       </p>
       {roll
         ? d.lines.map((l, j) => (
             <div className="receipt" key={j}>
-              <b>{l.name}</b> {l.hsn} {!k && l.rate + "%"}
+              <b>
+                {k && l.cancel ? "CANCEL · " : ""}
+                {l.name}
+              </b>{" "}
+              {!k && l.hsn} {!k && l.rate + "%"}
+              {k && l.instruction && <div>{l.instruction}</div>}
               <div className="row">
                 <span>
                   {l.qty} {l.unit} {!k && "× " + M(l.price)}
@@ -2572,7 +2912,12 @@ function Invoice({ d, balance }) {
               heads={k ? ["Item", "Qty"] : ["Item", "Qty", "Rate", "Amount"]}
               rows={d.lines.map((l) =>
                 k
-                  ? [l.name, l.qty]
+                  ? [
+                      (l.cancel ? "CANCEL · " : "") +
+                        l.name +
+                        (l.instruction ? " · " + l.instruction : ""),
+                      l.qty,
+                    ]
                   : [
                       l.name + " " + (l.hsn || "") + " " + l.rate + "%",
                       l.qty + " " + (l.unit || ""),
@@ -2602,8 +2947,9 @@ function Invoice({ d, balance }) {
             ...cash,
           ].includes(d.kind) && (
             <>
-              {d.method} {M(d.paid)}{" "}
-              {d.second > 0 && "incl. UPI " + M(paise(d.second))}{" "}
+              {d.method} {M(d.paid - paise(d.second || 0))}{" "}
+              {d.second > 0 &&
+                " + " + (d.secondary || "UPI") + " " + M(paise(d.second))}{" "}
               {balance !== d.total - d.paid &&
                 " · Later payments " + M(d.total - d.paid - balance)}{" "}
               · Due {M(balance)} {d.change > 0 && " · Change " + M(d.change)}
