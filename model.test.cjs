@@ -148,3 +148,38 @@ test("supplier settlement and unallocated payment", () => {
     [],
   );
 });
+test("production costs include wastage, ledger reconciles and failed runs do not consume material", () => {
+  const { stockHistory } = require("./app/logic.cjs");
+  const company = {
+    ...db,
+    items: [
+      { ...db.items[0], cost: 125 },
+      { ...db.items[1], cost: 500, stock: 1 },
+    ],
+  };
+  const build = {
+    ...blank("Production"),
+    lines: [{ ...company.items[1], qty: 2 }],
+    waste: 10,
+  };
+  const next = post(company, build);
+  assert.equal(next.docs[0].total, 1375);
+  assert.equal(next.items[1].cost, 625);
+  assert.equal(next.items[0].stock, 19);
+  assert.deepEqual(
+    stockHistory(next.items[0], next.docs).map((row) => row[4]),
+    [19, 30],
+  );
+  assert.throws(() => post(company, { ...build, waste: 250 }));
+  assert.equal(company.items[0].stock, 30);
+});
+test("purchase cost averages opening value and discounted net amount", () => {
+  const company = { ...db, items: [{ ...db.items[0], cost: 1000 }] };
+  const n = post(company, {
+    ...blank("Purchase"),
+    lines: [{ ...company.items[0], qty: 10, price: 2000 }],
+    discount: 20,
+  });
+  assert.equal(n.items[0].cost, 1200);
+  assert.equal(n.items[0].stock, 40);
+});

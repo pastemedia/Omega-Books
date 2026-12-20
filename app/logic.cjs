@@ -29,6 +29,8 @@ __export(model_exports, {
   paise: () => paise,
   payable: () => payable,
   post: () => post,
+  production: () => production,
+  stockHistory: () => stockHistory,
   sum: () => sum,
   types: () => types,
   uid: () => uid
@@ -74,14 +76,17 @@ function blank(kind = "Sale") {
   };
 }
 function calculate(x, s) {
-  const subtotal = sum(x.lines, (l) => Math.round(l.price * l.qty)), discount = paise(x.discount);
+  const subtotal = sum(
+    x.lines,
+    (l) => x.kind === "Production" ? l.materialCost : Math.round(l.price * l.qty)
+  ), discount = paise(x.discount);
   if (discount < 0 || discount > subtotal || !Number.isSafeInteger(subtotal))
     throw Error("Check discount and prices");
   let running = 0, allocated = 0;
   const lines = x.lines.map((l) => {
     if (!(l.qty > 0) || l.price < 0 || !(l.rate >= 0 && l.rate <= 100))
       throw Error("Check quantity, price and tax");
-    const gross = Math.round(l.price * l.qty);
+    const gross = x.kind === "Production" ? l.materialCost : Math.round(l.price * l.qty);
     running += gross;
     const part = subtotal ? Math.round(discount * running / subtotal) - allocated : 0;
     allocated += part;
@@ -133,7 +138,59 @@ function allocate(docs, x, total) {
     throw Error("Check the party, invoice date and open balance");
   return result;
 }
+var units = (value) => Math.round(value * 1e3) / 1e3;
+function stockHistory(item, docs) {
+  let balance = item.stock;
+  const rows = [];
+  for (const doc of docs) {
+    for (const move of [...doc.movements || []].reverse()) {
+      if (move.id !== item.id) continue;
+      rows.push([doc.date, doc.no, doc.kind, move.q, balance]);
+      balance = units(balance - move.q);
+    }
+  }
+  rows.push(["", "", "Opening / prior edits", balance, balance]);
+  return rows;
+}
+function production(x, items) {
+  if (x.kind !== "Production") return x;
+  if (+x.discount || x.waste < 0 || !Number.isFinite(+x.waste || 0))
+    throw Error("Check production inputs");
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const outputs = new Set(x.lines.map((l) => l.id));
+  return {
+    ...x,
+    lines: x.lines.map((l) => {
+      const product = byId.get(l.id);
+      if (!product?.bom?.length || product.service || !(l.qty > 0))
+        throw Error("Select a finished product with a recipe");
+      const inputs = product.bom.map((part) => {
+        const material = byId.get(part.id);
+        if (!material || material.service || outputs.has(part.id) || !(part.qty > 0))
+          throw Error("Use a separate component for " + product.name);
+        const used = units(part.qty * l.qty * (1 + (+x.waste || 0) / 100));
+        if (!used) throw Error("Material requirement is below 0.001 units");
+        return {
+          id: part.id,
+          name: material.name,
+          unit: material.unit,
+          used,
+          cost: Math.round(used * (material.cost ?? 0))
+        };
+      });
+      const materialCost = sum(inputs, (p) => p.cost);
+      return {
+        ...l,
+        bom: product.bom,
+        inputs,
+        materialCost,
+        price: Math.round(materialCost / l.qty)
+      };
+    })
+  };
+}
 function post(db, x) {
+  x = production(x, db.items);
   const t = calculate(x, db.settings), k = x.kind, items = db.items.map((i) => ({ ...i })), person = db.parties.find((p) => p.id === x.party);
   if (db.docs.some((d) => d.id === x.id)) throw Error("Already posted");
   if (cash.includes(k) ? !t.total : !t.lines.length)
@@ -168,7 +225,9 @@ function post(db, x) {
     const i = items.find((v) => v.id === id);
     if (!i) throw Error("Unknown item");
     if (i.service) return;
-    i.stock = Math.round((+i.stock + q) * 1e3) / 1e3;
+    if (!Number.isFinite(q) || units(q) !== q || !q)
+      throw Error("Use up to three decimal places for stock");
+    i.stock = units(+i.stock + q);
     if (!Number.isFinite(i.stock) || i.stock < 0)
       throw Error("Insufficient stock: " + i.name);
     movements.push({ id, q });
@@ -183,10 +242,18 @@ function post(db, x) {
       Adjustment: x.reduce ? -1 : 1
     }[k];
     if (k === "Production") {
-      if (l.service || !l.bom?.length)
-        throw Error("Set a recipe in Inventory first");
-      for (const part of l.bom)
-        move(part.id, -part.qty * l.qty * (1 + (+x.waste || 0) / 100));
+      for (const part of l.inputs) move(part.id, -part.used);
+      const output = items.find((i) => i.id === l.id);
+      output.cost = Math.round(
+        (output.stock * (output.cost ?? 0) + l.materialCost) / (output.stock + l.qty)
+      );
+    }
+    if (k === "Purchase") {
+      const input = items.find((i) => i.id === l.id);
+      if (input && !input.service)
+        input.cost = Math.round(
+          (input.stock * (input.cost ?? 0) + l.net) / (input.stock + l.qty)
+        );
     }
     if (factor) move(l.id, factor * l.qty);
   }
@@ -351,6 +418,8 @@ function fresh(name, demo = false) {
   paise,
   payable,
   post,
+  production,
+  stockHistory,
   sum,
   types,
   uid

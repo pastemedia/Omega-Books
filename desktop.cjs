@@ -105,7 +105,25 @@ const { _electron } = require("playwright-core"),
       call("save", { ...data, rev: data.rev + 1, items: [] }, "Inventory"),
     );
     await call("open", "Acme", "Owner", "secret77");
-    await call("save", { ...data, rev: data.rev + 1, items: [] }, "Inventory");
+    const part = { ...data.items[0], cost: 250 };
+    const finished = {
+      ...part,
+      id: "finished",
+      stock: 0,
+      name: "Assembly",
+      bom: [{ id: part.id, qty: 2 }],
+    };
+    const company = { ...data, rev: data.rev + 1, items: [part, finished] };
+    await call("save", company, "Inventory");
+    const { post, blank } = require("./app/logic.cjs");
+    const order = post(company, {
+      ...blank("Production"),
+      lines: [{ ...finished, qty: 2 }],
+    });
+    order.rev++;
+    await call("save", order, "Production");
+    assert.equal(order.items[1].cost, 500);
+    assert.equal(order.items[0].stock, 5);
     const original = fs.readFileSync(file, "utf8");
     fs.writeFileSync(
       file,

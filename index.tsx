@@ -15,6 +15,8 @@ import {
   cash,
   blank,
   calculate,
+  production,
+  stockHistory,
   post,
   fresh,
   balances,
@@ -465,9 +467,16 @@ function App() {
       });
     });
   }
+  function heldTotal(h) {
+    try {
+      return calculate(production(h, items), s).total;
+    } catch {
+      return 0;
+    }
+  }
   function hold() {
     try {
-      calculate(x, s);
+      calculate(production(x, items), s);
     } catch (e) {
       return flash(e);
     }
@@ -483,6 +492,8 @@ function App() {
     );
   }
   function add(i) {
+    if (x.kind === "Production" && !i.bom?.length)
+      return flash("Choose a product with a bill of materials");
     if (cash.includes(x.kind)) return flash("Enter an amount on the right");
     let lines = x.lines.slice(),
       j = lines.findIndex((l) => l.id === i.id);
@@ -517,17 +528,28 @@ function App() {
   }
   let calc: any = { total: 0, tax: 0, subtotal: 0 };
   try {
-    if (db) calc = calculate(x, s);
+    if (db) calc = calculate(production(x, items), s);
   } catch (e) {
     calc.error = e.message;
   }
+  const low = (i) => !i.service && i.stock <= (i.reorder ?? 5);
+  const expires = (i) =>
+    !i.service &&
+    i.expiry &&
+    i.expiry <= date(new Date(Date.now() + 30 * 86400000));
   const products = filter(
     page === pos || page === "Inventory" ? items : [],
     q,
   ).filter(
     (i) =>
       category === "All" ||
-      (category === "★" ? i.fav : i.category === category),
+      (category === "Low stock"
+        ? low(i)
+        : category === "Expiry alerts"
+          ? expires(i)
+          : category === "★"
+            ? i.fav
+            : i.category === category),
   );
   const commands =
     popup === "Search"
@@ -573,7 +595,10 @@ function App() {
     F5: ["Quantity", () => focus("#qty" + selected)],
     F6: ["Hold", hold],
     F7: ["Recall", () => modal("Held bills")],
-    F8: ["Payment", () => modal("Payment")],
+    F8: [
+      "Payment",
+      () => !["Production", "Adjustment"].includes(x.kind) && modal("Payment"),
+    ],
     F9: ["Save & print", () => commit(true)],
     F10: ["Discount", () => focus("#discount")],
     F11: [
@@ -902,8 +927,7 @@ function App() {
               ),
               I.Boxes,
               "#8750df",
-              items.filter((i) => !i.service && i.stock <= 5).length +
-                " low stock",
+              items.filter(low).length + " low stock",
             ],
           ].map(([title, n, Icon, color, hint]: any, i) => (
             <button
@@ -1155,7 +1179,11 @@ function App() {
               >
                 Export CSV
               </button>
-              <button onClick={() => $("#import")?.click()}>Import CSV</button>
+              {role !== "Cashier" && (
+                <button onClick={() => $("#import")?.click()}>
+                  Import CSV
+                </button>
+              )}
               <input
                 hidden
                 id="import"
@@ -1197,6 +1225,27 @@ function App() {
               {n}
             </button>
           ))}
+          {page === "Inventory" && (
+            <>
+              <button
+                className={category === "Low stock" ? "active" : ""}
+                onClick={() => A("Low stock")}
+              >
+                Low stock · {items.filter(low).length}
+              </button>
+              <button
+                className={category === "Expiry alerts" ? "active" : ""}
+                onClick={() => A("Expiry alerts")}
+              >
+                Expired or within 30 days · {items.filter(expires).length}
+              </button>
+              {role !== "Cashier" && (
+                <button onClick={() => start("Adjustment")}>
+                  Adjust stock
+                </button>
+              )}
+            </>
+          )}
         </div>
         {view === "Table" ? (
           <Table
@@ -1237,6 +1286,7 @@ function App() {
   }
   const party = [["", "Walk-in"], ...parties.map((i) => [i.id, i.name])];
   function checkout() {
+    const making = x.kind === "Production";
     const remittance = ["Receipt", "Supplier payment"].includes(x.kind);
     const eligible = remittance ? payable(docs, due, x) : [];
     const openTotal = sum(eligible, (d) => outstanding(d));
@@ -1378,6 +1428,12 @@ function App() {
                   className={"line " + (selected === j ? "chosen" : "")}
                 >
                   <b>{l.name}</b>
+                  {making &&
+                    calc.lines?.[j]?.inputs.map((part, n) => (
+                      <small key={n}>
+                        {part.name} · {part.used} {part.unit} · {M(part.cost)}
+                      </small>
+                    ))}
                   <div className="row">
                     <input
                       aria-label="Quantity"
@@ -1390,12 +1446,21 @@ function App() {
                     <input
                       aria-label="Price"
                       type="number"
-                      value={l.price / 100}
+                      disabled={making}
+                      value={
+                        (making ? (calc.lines?.[j]?.price ?? 0) : l.price) / 100
+                      }
                       onChange={(e) =>
                         line(j, { price: paise(e.target.value) })
                       }
                     />
-                    <b>{M(Math.round(l.price * l.qty))}</b>
+                    <b>
+                      {M(
+                        making
+                          ? (calc.lines?.[j]?.materialCost ?? 0)
+                          : Math.round(l.price * l.qty),
+                      )}
+                    </b>
                     <button title="Remove" onClick={() => line(j, null)}>
                       <I.X />
                     </button>
@@ -1409,6 +1474,7 @@ function App() {
               <div className="row">
                 Discount · F10
                 <input
+                  disabled={making}
                   id="discount"
                   type="number"
                   value={x.discount}
@@ -1432,9 +1498,15 @@ function App() {
           </h2>
           <div className="row">
             <button onClick={() => commit(true)}>Save & print · F9</button>
-            <button className="primary" onClick={() => modal("Payment")}>
-              Payment · F8
-            </button>
+            {making || x.kind === "Adjustment" ? (
+              <button className="primary" onClick={() => commit()}>
+                Post · Ctrl Enter
+              </button>
+            ) : (
+              <button className="primary" onClick={() => modal("Payment")}>
+                Payment · F8
+              </button>
+            )}
           </div>
         </article>
       </div>
@@ -1786,7 +1858,10 @@ function App() {
           )
         )
           throw Error("Duplicate code");
-        if (v.bom.some((p) => !p.id || !(p.qty > 0)))
+        if (
+          v.bom.some((p) => !p.id || !(p.qty > 0)) ||
+          new Set(v.bom.map((p) => p.id)).size !== v.bom.length
+        )
           throw Error("Check recipe");
         let i = { ...v, price: paise(v.sell), cost: paise(v.buy) };
         return save(
@@ -1896,7 +1971,7 @@ function App() {
             }}
           >
             {h.kind} · {h.table || h.date} · {h.lines.length} items{" "}
-            {M(calculate(h, s).total)}
+            {M(heldTotal(h))}
           </button>
         ))
       ) : (
@@ -2152,7 +2227,18 @@ function App() {
                 ["barcode", "Barcode"],
                 ["sell", "Selling price ₹", "number"],
                 ["buy", "Cost ₹", "number"],
-                ["stock", "Stock", "number"],
+                [
+                  "stock",
+                  "Stock",
+                  "number",
+                  { disabled: items.some((i) => i.id === v.id), step: 0.001 },
+                ],
+                [
+                  "reorder",
+                  "Low stock threshold",
+                  "number",
+                  { placeholder: "5" },
+                ],
                 ["unit", "Unit"],
                 ["rate", "GST %", "number", { max: 100 }],
                 ["hsn", "HSN / SAC"],
@@ -2164,6 +2250,30 @@ function App() {
               ]}
             />
             <Picture v={v} set={V} />
+            {items.some((i) => i.id === v.id) && !v.service && (
+              <>
+                <h3>Stock history</h3>
+                <p>
+                  Use Adjust stock in Inventory for corrections. Entries appear
+                  in posting order, newest first.
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    csv([
+                      ["Date", "Document", "Type", "Change", "Balance"],
+                      ...stockHistory(v, docs),
+                    ])
+                  }
+                >
+                  Export stock history
+                </button>
+                <Table
+                  heads={["Date", "Document", "Type", "Change", "Balance"]}
+                  rows={stockHistory(v, docs).slice(0, 10)}
+                />
+              </>
+            )}
             <h3>Bill of materials</h3>
             {v.bom?.map((p, j) => (
               <div key={j} className="row">
@@ -2511,6 +2621,14 @@ function Invoice({ d, balance }) {
                 {M(d.total - sum(d.allocations || [], (a) => a.amount))}
               </p>
             )}
+          {d.kind === "Production" &&
+            d.lines
+              .flatMap((l) => l.inputs || [])
+              .map((a, i) => (
+                <p key={i}>
+                  {a.name} · {a.used} {a.unit} · {M(a.cost)}
+                </p>
+              ))}
           {d.expenseCategory && <p>{d.expenseCategory}</p>}
           <p>{s.bank}</p>
           {s.upi && d.kind === "Sale" && balance > 0 && (
