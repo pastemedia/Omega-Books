@@ -640,45 +640,6 @@ output {
   border-radius: 12px;
   z-index: 10;
 }
-.invoice {
-  background: white;
-  color: #161616;
-  --muted: #444;
-  --border: #ddd;
-  --bg: #f7f7f7;
-  margin: auto;
-  padding: 2mm;
-  overflow-wrap: anywhere;
-}
-.invoice table,
-.invoice td,
-.invoice th,
-.invoice p {
-  font-size: inherit;
-}
-.invoice td,
-.invoice th {
-  padding: 6px 2px;
-}
-.invoice h3 {
-  margin: 8px 0;
-}
-.invoice.Classic td {
-  border: 1px solid;
-}
-.invoice.Modern h2 {
-  color: #0877f7;
-}
-.invoice.Premium {
-  font-family: Georgia;
-}
-.invoice.Compact td {
-  padding: 1px;
-}
-.invoice.Restaurant h2,
-.invoice.Retail h2 {
-  text-align: center;
-}
 @media (max-height: 820px) {
   aside {
     gap: 1px;

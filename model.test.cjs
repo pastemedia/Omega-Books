@@ -292,3 +292,31 @@ test("net tender splits exclude change and nonfinancial records", () => {
   );
   assert.throws(() => post(db, { ...x, secondary: "Cash", second: 50 }));
 });
+const { rupeeWords, printOptions, updateProfile } = require("./app/logic.cjs");
+test("amount in words preserves paise and Indian digit grouping", () => {
+  assert.equal(rupeeWords(0), "Zero Rupees Only");
+  assert.equal(rupeeWords(101), "One Rupee and One Paisa Only");
+  assert.equal(
+    rupeeWords(1234567890),
+    "One Crore Twenty Three Lakh Forty Five Thousand Six Hundred Seventy Eight Rupees and Ninety Paise Only",
+  );
+});
+test("print defaults remain independent across document types and paper sizes", () => {
+  const original = { paper: "A5", template: "Modern" };
+  const first = updateProfile(original, "Sale", {
+    ...printOptions(original, "Sale", "58 mm"),
+    fontSize: 11,
+    template: "Retail POS",
+  });
+  const second = updateProfile(first, "Sale", {
+    ...printOptions(first, "Sale", "A4"),
+    color: "#116699",
+  });
+  assert.equal(printOptions(second, "Sale").paper, "A4");
+  assert.equal(printOptions(second, "Sale", "58 mm").fontSize, 11);
+  assert.equal(printOptions(second, "Sale", "58 mm").template, "Retail POS");
+  assert.equal(printOptions(second, "Quotation").paper, "A5");
+  assert.equal(printOptions(second, "KOT").template, "Kitchen ticket");
+  assert.equal(printOptions(second, "KOT").paper, "80 mm");
+  assert.equal(original.printProfiles, undefined);
+});

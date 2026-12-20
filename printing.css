@@ -1,0 +1,482 @@
+@media screen {
+  dialog:has(.studio) {
+    width: min(1400px, 96vw);
+    max-width: 96vw;
+    height: 94vh;
+    max-height: 94vh;
+    overflow: hidden;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  dialog:not([open]):has(.studio) {
+    display: none;
+  }
+  dialog:has(.studio) > .row {
+    border-bottom: 1px solid var(--border);
+    padding: 9px 18px;
+  }
+  .studio {
+    display: grid;
+    grid-template-columns: 310px minmax(0, 1fr);
+    min-height: 0;
+    flex: 1;
+  }
+  .tools {
+    padding: 18px;
+    overflow: auto;
+    border-right: 1px solid var(--border);
+  }
+  .tools .form {
+    gap: 9px;
+    margin: 12px 0;
+  }
+  .tools label {
+    font-size: 12px;
+  }
+  .tools input,
+  .tools select {
+    width: 100%;
+    padding: 7px;
+    font-size: 13px;
+  }
+  .tools input[type="color"] {
+    height: 34px;
+    padding: 3px;
+  }
+  .tools label:has([type="checkbox"]) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink);
+  }
+  .tools input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+  }
+  .tools summary {
+    font-weight: 560;
+    cursor: pointer;
+    padding: 13px 0;
+    list-style-position: inside;
+  }
+  .tools details {
+    border-top: 1px solid var(--border);
+  }
+  .tools details .form {
+    margin-top: 0;
+  }
+  .tools .brandUpload {
+    padding: 8px 0;
+  }
+  .tools .reset {
+    font-size: 12px;
+    margin-bottom: 24px;
+  }
+  .themes {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    margin: 12px 0 18px;
+  }
+  .themes button {
+    padding: 9px 2px;
+    font-size: 11px;
+    flex-direction: column;
+    gap: 5px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+  }
+  .themes button[aria-pressed="true"] {
+    color: var(--accent);
+    background: var(--wash);
+    border-color: var(--accent);
+  }
+  .paperStage {
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .bar {
+    padding: 12px 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .bar b {
+    margin-right: auto;
+    font-size: 13px;
+  }
+  .bar button {
+    font-size: 13px;
+    padding: 9px;
+    gap: 6px;
+  }
+  .canvas {
+    flex: 1;
+    overflow: auto;
+    min-height: 0;
+    background: #dfe4ed;
+    padding: 24px;
+  }
+  .Dark .canvas {
+    background: #35373d;
+  }
+  .canvas .invoice {
+    margin: auto;
+    zoom: var(--fit, 1);
+    box-shadow: 0 4px 20px #16284826;
+    box-sizing: content-box;
+    padding: var(--paperMargin);
+    min-height: calc(var(--paperHeight) - 2 * var(--paperMargin));
+  }
+}
+.invoice {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
+  background: #fff;
+  color: #182235;
+  line-height: 1.42;
+  --muted: #576377;
+  --bg: #eff3f8;
+  --border: #dbe0e7;
+  overflow-wrap: anywhere;
+  print-color-adjust: exact;
+  color-scheme: light;
+}
+.invoice p {
+  margin: 0.65em 0;
+  color: inherit;
+  font-size: 1em;
+}
+.invoice small {
+  font-size: 0.9em;
+  color: #54627a;
+}
+.invoice h2 {
+  font-size: 1.62em;
+  line-height: 1.2;
+  margin: 0 0 0.25em;
+  letter-spacing: -0.035em;
+}
+.invoice .headBill,
+.invoice .seller,
+.invoice .recipient,
+.invoice .endBill {
+  display: flex;
+  justify-content: space-between;
+  gap: 1em;
+  align-items: flex-start;
+}
+.invoice .headBill {
+  border-top: 3px solid var(--inkPrint);
+  padding: 1.45em 0;
+  border-bottom: 1px solid var(--border);
+}
+.headBill > div:last-child {
+  text-align: right;
+}
+.headBill > div:last-child h2,
+.invoice .grand,
+.invoice .copy {
+  color: var(--inkPrint);
+}
+.invoice .seller {
+  justify-content: flex-start;
+  align-items: center;
+}
+.seller img,
+.endBill img {
+  width: 6em;
+  height: 4em;
+  object-fit: contain;
+}
+.invoice .recipient {
+  padding: 1.4em 0;
+  align-items: center;
+}
+.invoice .copy {
+  text-align: right;
+  font-size: 0.85em;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  font-weight: 650;
+  margin-bottom: 0.75em;
+}
+.invoice .billGrid {
+  font-size: 1em;
+  margin: 0;
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+}
+.invoice .billGrid :is(td, th) {
+  text-align: right;
+  padding: 0.85em 0.45em;
+  vertical-align: top;
+  overflow-wrap: normal;
+}
+.invoice .billGrid :is(td, th):first-child,
+.invoice .billGrid :is(td, th).itemName {
+  text-align: left;
+}
+.invoice .billGrid th {
+  font-size: 0.9em;
+  background: var(--bg);
+  font-weight: 620;
+  color: #25324a;
+}
+.invoice .billGrid td {
+  border-bottom: 1px solid var(--border);
+}
+.invoice .billGrid td.itemName {
+  min-width: 6em;
+  overflow-wrap: anywhere;
+}
+.invoice.narrow .billGrid {
+  font-size: 0.88em;
+}
+.invoice.narrow .billGrid :is(td, th) {
+  padding: 0.7em 0.2em;
+}
+.invoice .summaryBill {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 2em;
+  margin: 1.35em 0;
+  align-items: start;
+}
+.summaryBill .row {
+  padding: 0.26em 0;
+  flex-wrap: wrap;
+  gap: 0.25em;
+}
+.summaryBill .grand {
+  border-top: 1px solid var(--inkPrint);
+  font-size: 1.25em;
+  padding: 0.5em 0;
+  margin-top: 0.4em;
+  font-weight: 650;
+}
+.invoice .endBill {
+  border-top: 1px solid var(--border);
+  padding-top: 1.3em;
+  align-items: center;
+}
+.invoice .endBill:empty {
+  display: none;
+}
+.endBill > div:last-child:not(:only-child) {
+  text-align: right;
+}
+.footerBill {
+  padding-top: 1.1em;
+  border-top: 1px solid var(--border);
+  margin-top: 1.5em;
+  white-space: pre-line;
+  color: #52617a;
+}
+.invoice.Classic .billGrid :is(th, td) {
+  border: 1px solid #8594a8;
+}
+.invoice.Classic .headBill {
+  border: 1px solid #8594a8;
+  padding: 1em;
+}
+.invoice.Modern .headBill {
+  background: color-mix(in srgb, var(--inkPrint) 9%, white);
+  padding: 1.5em;
+}
+.invoice.Modern .billGrid th {
+  background: var(--inkPrint);
+  color: white;
+}
+.invoice.Compact .billGrid :is(th, td) {
+  padding: 0.28em 0.3em;
+}
+.invoice.Compact :is(.headBill, .recipient) {
+  padding: 0.5em 0;
+}
+.invoice.Compact .summaryBill {
+  margin: 0.5em 0;
+}
+.invoice.Premium .headBill {
+  border-block: 3px double var(--inkPrint);
+}
+.invoice.Premium h2 {
+  font-weight: normal;
+  font-size: 2em;
+}
+.invoice.Premium .billGrid th {
+  background: none;
+  border-block: 1px solid var(--inkPrint);
+  text-transform: uppercase;
+}
+.invoice:is(.Restaurant, .Retail) .headBill,
+.invoice:is(.Restaurant, .Retail) .headBill > div {
+  text-align: center;
+  display: block;
+}
+.invoice.Retail .headBill,
+.invoice.Retail .grand {
+  border-block: 1px dashed;
+}
+.invoice.Restaurant .footerBill {
+  text-align: center;
+  font-style: italic;
+}
+.invoice.Kitchen {
+  font-weight: 600;
+  color: #000;
+}
+.invoice.Kitchen .recipient,
+.invoice.Kitchen .receipt {
+  font-size: 1.2em;
+}
+.invoice.roll .headBill,
+.invoice.roll .seller,
+.invoice.roll .recipient,
+.invoice.roll .summaryBill,
+.invoice.roll .endBill {
+  display: block;
+  text-align: left;
+  padding: 0.65em 0;
+  gap: 0;
+}
+.invoice.roll .headBill > div {
+  text-align: center;
+}
+.invoice.roll .headBill h2 {
+  font-size: 1.32em;
+}
+.invoice.roll .recipient {
+  border-bottom: 1px dashed #555;
+}
+.invoice.roll .summaryBill {
+  margin: 0;
+}
+.invoice.roll .endBill > div {
+  text-align: center;
+}
+.invoice.roll .copy {
+  text-align: center;
+  font-size: 0.83em;
+}
+.invoice.roll .receipt .row {
+  gap: 2px;
+  flex-wrap: wrap;
+}
+.invoice.roll .receipt :is(b, span) {
+  overflow-wrap: anywhere;
+}
+.invoice.roll .receipt b:last-child {
+  margin-left: auto;
+}
+.invoice.roll .footerBill {
+  margin-top: 0.5em;
+}
+.invoice .receipt {
+  border-bottom: 1px dashed #aaa;
+  padding: 0.55em 0;
+}
+.invoice .receipt .row {
+  display: flex;
+  justify-content: space-between;
+}
+.invoice
+  :is(
+    .headBill,
+    .recipient,
+    .summaryBill,
+    .endBill,
+    .receipt,
+    .footerBill,
+    tr
+  ) {
+  break-inside: avoid;
+}
+@media print {
+  .studio .tools,
+  .studio .bar {
+    display: none !important;
+  }
+  .studio,
+  .paperStage,
+  .canvas {
+    display: block !important;
+    overflow: visible !important;
+    height: auto;
+    padding: 0;
+    margin: 0;
+  }
+  .invoice {
+    margin: 0;
+    padding: 0;
+    max-width: 100%;
+    zoom: 1 !important;
+  }
+  .invoice .billGrid thead {
+    display: table-header-group;
+  }
+}
+.invoice.shortPage {
+  line-height: 1.25;
+}
+.invoice.shortPage .headBill,
+.invoice.shortPage .recipient {
+  padding: 0.6em 0.4em;
+}
+.invoice.shortPage .seller img {
+  height: 3em;
+}
+.invoice.shortPage .billGrid :is(td, th) {
+  padding: 0.4em 0.25em;
+}
+.invoice.shortPage .summaryBill {
+  margin: 0.5em 0;
+}
+.invoice.shortPage .summaryBill .row {
+  padding: 0.13em 0;
+}
+.invoice.shortPage .endBill,
+.invoice.shortPage .footerBill {
+  margin-top: 0.4em;
+  padding-top: 0.4em;
+}
+.invoice.shortPage .endBill svg {
+  width: 70px;
+  height: 70px;
+}
+.invoice .billGrid td:not(.itemName) {
+  overflow-wrap: anywhere;
+}
+.invoice .billGrid th {
+  overflow-wrap: anywhere;
+}
+.invoice .billGrid td.itemName {
+  min-width: 4em;
+}
+.invoice .endBill svg {
+  max-width: 100%;
+}
+.invoice .headBill > div {
+  min-width: 0;
+}
+.invoice .seller > div {
+  min-width: 0;
+}
+.invoice .receipt small {
+  overflow-wrap: anywhere;
+}
+.invoice.stacked .billGrid {
+  font-size: 0.78em;
+}
+.invoice.stacked .billGrid td:not(.itemName) {
+  overflow-wrap: normal;
+}
+.invoice.stacked .billGrid td.itemName small {
+  overflow-wrap: break-word;
+}

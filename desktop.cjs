@@ -54,19 +54,37 @@ const { _electron } = require("playwright-core"),
     await p.keyboard.press("F9");
     await p.waitForTimeout(350);
     await p.waitForSelector(".invoice");
-    fs.writeFileSync(
-      "/tmp/check.pdf",
-      Buffer.from(
-        await app.evaluate(async ({ BrowserWindow }) =>
-          (
-            await BrowserWindow.getAllWindows()[0].webContents.printToPDF({
-              preferCSSPageSize: true,
-            })
-          ).toString("base64"),
-        ),
-        "base64",
-      ),
+    const pdfFile = dir + "/test.pdf";
+    await app.evaluate(({ dialog, BrowserWindow }, file) => {
+      dialog.showSaveDialogSync = () => file;
+      const wc = BrowserWindow.getAllWindows()[0].webContents;
+      wc.print = (options, done) => {
+        globalThis.capturedPrint = options;
+        done(true);
+      };
+    }, pdfFile);
+    await p.click('button:has-text("PDF")');
+    await p.waitForFunction(() => true);
+    for (let n = 0; n < 80 && !fs.existsSync(pdfFile); n++)
+      await p.waitForTimeout(80);
+    assert(fs.statSync(pdfFile).size > 2000);
+    assert(
+      require("node:child_process")
+        .execFileSync("pdftotext", [pdfFile, "-"])
+        .toString()
+        .includes("INV-"),
     );
+    await p.getByLabel("Paper", { exact: true }).selectOption("A5 landscape");
+    await p.click('summary:has-text("Printer & copies")');
+    await p.getByLabel("Print copies", { exact: true }).selectOption("3");
+    await p.keyboard.press("Control+p");
+    await p.waitForTimeout(300);
+    const opts = await app.evaluate(() => globalThis.capturedPrint);
+    assert.equal(opts.copies, 3);
+    assert.equal(opts.landscape, true);
+    assert.deepEqual(opts.pageSize, { width: 148000, height: 210000 });
+    await p.click('button:has-text("Save defaults")');
+    await p.waitForSelector("dialog", { state: "detached" });
     await p.keyboard.press("Escape");
     await p.reload();
     await p.waitForSelector("input[type=password]");
@@ -77,6 +95,8 @@ const { _electron } = require("playwright-core"),
     let data = await p.evaluate(
       async () => (await window.desk("open", "Acme", "Owner", "secret77")).data,
     );
+    assert.equal(data.settings.printProfiles.Sale.defaultPaper, "A5 landscape");
+    assert.equal(data.docs[0].settings.printProfiles, undefined);
     assert.equal(data.items[0].stock, 9);
     assert.equal(data.docs[0].total, 11800);
     const file = dir + "/snapshot.json";

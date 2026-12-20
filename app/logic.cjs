@@ -33,13 +33,18 @@ __export(model_exports, {
   paise: () => paise,
   payable: () => payable,
   post: () => post,
+  printOptions: () => printOptions,
+  printPapers: () => printPapers,
+  printThemes: () => printThemes,
   production: () => production,
+  rupeeWords: () => rupeeWords,
   splitOrder: () => splitOrder,
   stockHistory: () => stockHistory,
   sum: () => sum,
   tenderTotals: () => tenderTotals,
   types: () => types,
-  uid: () => uid
+  uid: () => uid,
+  updateProfile: () => updateProfile
 });
 module.exports = __toCommonJS(model_exports);
 var date = (d = /* @__PURE__ */ new Date()) => new Date(+d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
@@ -573,6 +578,90 @@ function tenderTotals(docs) {
   }
   return totals;
 }
+var printPapers = [
+  "A4",
+  "A5",
+  "A4 landscape",
+  "A5 landscape",
+  "80 mm",
+  "58 mm"
+];
+var printThemes = [
+  "Minimal",
+  "Classic GST",
+  "Modern",
+  "Compact",
+  "Premium",
+  "Retail POS",
+  "Restaurant"
+];
+function printOptions(settings, kind, paper) {
+  const profile = settings.printProfiles?.[kind] || {};
+  const requested = paper || profile.defaultPaper || (kind === "KOT" ? "80 mm" : settings.paper);
+  const size = printPapers.includes(requested) ? requested : "A4";
+  const roll = size.endsWith("mm"), small = size.startsWith("A5");
+  const config = profile.sizes?.[size] || {};
+  const theme = config.template || settings.template;
+  return {
+    font: "Inter",
+    fontSize: roll ? 10 : small ? 11 : 13,
+    margin: roll ? 3 : small ? 7 : 10,
+    color: "#1764c0",
+    serial: !roll,
+    hsn: true,
+    taxRate: true,
+    sku: false,
+    unit: true,
+    itemDiscount: false,
+    taxable: false,
+    taxAmount: false,
+    batch: false,
+    expiry: false,
+    words: !roll,
+    logo: true,
+    signature: !roll,
+    bank: true,
+    qr: true,
+    terms: true,
+    copy: "Unlabelled",
+    copies: 1,
+    ...config,
+    paper: size,
+    template: kind === "KOT" ? "Kitchen ticket" : printThemes.includes(theme) ? theme : "Minimal"
+  };
+}
+function updateProfile(settings, kind, config) {
+  const profiles = settings.printProfiles || {}, profile = profiles[kind] || {};
+  return {
+    ...settings,
+    printProfiles: {
+      ...profiles,
+      [kind]: {
+        defaultPaper: config.paper,
+        sizes: { ...profile.sizes, [config.paper]: config }
+      }
+    }
+  };
+}
+function rupeeWords(amount) {
+  if (!Number.isSafeInteger(amount) || amount < 0)
+    throw Error("Invalid amount");
+  const small = "Zero One Two Three Four Five Six Seven Eight Nine Ten Eleven Twelve Thirteen Fourteen Fifteen Sixteen Seventeen Eighteen Nineteen".split(
+    " "
+  );
+  const tens = "  Twenty Thirty Forty Fifty Sixty Seventy Eighty Ninety".split(
+    " "
+  );
+  function say(n) {
+    if (n < 20) return small[n];
+    if (n < 100)
+      return tens[Math.floor(n / 10)] + (n % 10 ? " " + small[n % 10] : "");
+    const unit = n >= 1e7 ? 1e7 : n >= 1e5 ? 1e5 : n >= 1e3 ? 1e3 : 100;
+    return say(Math.floor(n / unit)) + " " + { 100: "Hundred", 1e3: "Thousand", 1e5: "Lakh", 1e7: "Crore" }[unit] + (n % unit ? " " + say(n % unit) : "");
+  }
+  const r = Math.floor(amount / 100), p = amount % 100;
+  return say(r) + (r === 1 ? " Rupee" : " Rupees") + (p ? " and " + say(p) + (p === 1 ? " Paisa" : " Paise") : "") + " Only";
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   balances,
@@ -589,11 +678,16 @@ function tenderTotals(docs) {
   paise,
   payable,
   post,
+  printOptions,
+  printPapers,
+  printThemes,
   production,
+  rupeeWords,
   splitOrder,
   stockHistory,
   sum,
   tenderTotals,
   types,
-  uid
+  uid,
+  updateProfile
 });

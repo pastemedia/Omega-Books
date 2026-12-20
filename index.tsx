@@ -1,7 +1,7 @@
 import Papa from "papaparse";
 import React, { useState as state, useEffect as effect } from "react";
 import { createRoot } from "react-dom/client";
-import { QRCodeSVG } from "qrcode.react";
+import { Designer, sample, dimensions } from "./printing";
 import * as I from "lucide-react";
 import "@fontsource-variable/inter/index.css";
 import "./style.css";
@@ -15,6 +15,10 @@ import {
   cash,
   blank,
   calculate,
+  printOptions,
+  updateProfile,
+  printPapers,
+  printThemes,
   tenderTotals,
   orderAction,
   kitchenChanges,
@@ -47,17 +51,8 @@ const icons: any = {
 };
 const pages = Object.keys(icons),
   pos = pages[1],
-  papers = ["A4", "A5", "A4 landscape", "A5 landscape", "80 mm", "58 mm"],
-  templates = [
-    "Minimal",
-    "Classic GST",
-    "Modern",
-    "Compact",
-    "Premium",
-    "Retail POS",
-    "Restaurant",
-    "Kitchen ticket",
-  ],
+  papers = printPapers,
+  templates = printThemes,
   methods = ["Cash", "UPI", "Card", "Bank", "Credit"];
 const filter = (a, q) =>
   a.filter((v) =>
@@ -109,7 +104,7 @@ function Form({ v, set, fields }: any) {
           <label key={key}>
             {title}
             {Array.isArray(type) ? (
-              <select {...attrs}>
+              <select aria-label={title} {...attrs}>
                 {type.map((a) =>
                   Array.isArray(a) ? (
                     <option key={a[0]} value={a[0]}>
@@ -138,14 +133,29 @@ function Form({ v, set, fields }: any) {
 function Picture({ v, set, k = "img" }) {
   return (
     <label>
-      Upload image
+      {k === "img"
+        ? "Upload image"
+        : k === "logo"
+          ? "Company logo"
+          : "Signature"}
       <input
         type="file"
-        accept="image/*"
+        accept="image/jpeg,image/png,image/webp,image/gif"
         onChange={(e) => {
           const f = e.target.files[0];
           if (!f) return;
+          if (
+            !["image/jpeg", "image/png", "image/webp", "image/gif"].includes(
+              f.type,
+            ) ||
+            f.size > 10000000
+          )
+            return alert("Choose a JPEG, PNG, GIF or WebP under 10 MB.");
           let img = new Image();
+          img.onerror = () => {
+            URL.revokeObjectURL(img.src);
+            alert("Unable to read image");
+          };
           img.onload = () => {
             let c = document.createElement("canvas"),
               r = Math.min(1, 320 / Math.max(img.width, img.height));
@@ -366,11 +376,14 @@ function App() {
       (k === "KOT" && s.restaurant === false) ||
       (role === "Cashier" && !["Sale", "Quotation", "KOT"].includes(k))
     );
-  const focus = (id) =>
-    setTimeout(() => {
+  const focus = (id) => {
+    const initial=document.activeElement
+    requestAnimationFrame(()=>{
+      if(document.activeElement!==initial&&document.activeElement!==document.body)return
       $(id)?.focus();
-      ($(id) as any)?.select?.();
-    }, 35);
+      ($(id) as any)?.select?.()
+    })
+  };
   function modal(name, obj: any = {}) {
     V(obj);
     B(name);
@@ -430,15 +443,21 @@ function App() {
     modal("Party", i);
   }
   function preview(d) {
-    modal("Print preview", {
-      ...d,
-      paper: d.kind === "KOT" ? "80 mm" : d.settings.paper,
-      template:
-        d.kind === "KOT"
-          ? "Kitchen ticket"
-          : d.settings.template === "Kitchen ticket"
-            ? "Minimal"
-            : d.settings.template,
+    modal("Print preview", { ...d, design: printOptions(s, d.kind) });
+  }
+  function designDefaults() {
+    const brand = v.sample
+      ? Object.fromEntries(
+          ["logo", "signature", "terms", "bank", "upi"].map((k) => [
+            k,
+            v.settings[k],
+          ]),
+        )
+      : {};
+    const updated = updateProfile({ ...s, ...brand }, v.kind, v.design);
+    save({ ...db, settings: updated }, "Settings", () => {
+      G({ ...prefs, ...brand, printProfiles: updated.printProfiles });
+      B("");
     });
   }
   function commit(print = false) {
@@ -766,7 +785,7 @@ function App() {
     "Ctrl+n": ["New", () => create()],
     "Ctrl+s": [
       "Save",
-      () => (page === pos ? hold() : $("form #submit")?.click()),
+      () => popup==="Print preview"?(owner&&designDefaults()):popup?$("dialog #submit")?.click():page === pos ? hold() : $("form #submit")?.click(),
     ],
     "Ctrl+p": [
       "Print",
@@ -777,7 +796,7 @@ function App() {
       "Duplicate",
       () => {
         let d = popup === "Print preview" ? v : docs[0];
-        if (d) {
+        if (d && !d.sample) {
           X({
             ...blank(d.kind),
             party: d.party,
@@ -906,7 +925,8 @@ function App() {
     if (popup) {
       let d = document.querySelector("dialog");
       d?.showModal();
-      $("dialog input:not([type=checkbox]),dialog .result")?.focus();
+      if(popup==="Print preview")$("dialog select")?.focus()
+      else $("dialog input:not([type=checkbox]),dialog .result")?.focus();
     }
   }, [popup]);
   const map: any = {
@@ -931,16 +951,44 @@ function App() {
   }
   async function printing(pdf = false) {
     await run(async () => {
-      if (desk)
-        await desk(
-          pdf ? "pdf" : "print",
-          v.kind === "KOT"
-            ? s.kitchen
-            : /mm/.test(v.paper)
-              ? s.thermal
-              : s.printer,
-        );
-      else window.print();
+      await document.fonts.ready;
+      await Promise.all(
+        Array.from(
+          document.querySelectorAll<HTMLImageElement>(".invoice img"),
+        ).map((i) => i.decode()),
+      );
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+      const p = v.design,
+        { thermal, width, height } = dimensions(p);
+      const printer =
+        p.device === "?"
+          ? ""
+          : p.device ||
+            (v.kind === "KOT" ? s.kitchen : thermal ? s.thermal : s.printer);
+      if (desk) {
+        if (!pdf && printer && !printers.includes(printer))
+          throw Error(
+            "Printer unavailable. Select Ask each time in Printer & copies.",
+          );
+        const length = thermal
+          ? Math.min(
+              3000,
+              Math.ceil(
+                ($(".invoice").scrollHeight * 25.4) / 96 +
+                  Number(p.margin) * 2 +
+                  3,
+              ),
+            )
+          : height;
+        await desk(pdf ? "pdf" : "print", printer || "", {
+          width,
+          height: length,
+          copies: +p.copies,
+          name: v.no,
+        });
+      } else window.print();
     });
   }
   const records = filter(docs, q).filter(
@@ -1917,7 +1965,17 @@ function App() {
         </div>
         {owner && (
           <>
-            <h3>Company & billing</h3>
+            <div className="row">
+              <h3>Company & billing</h3>
+              <button className="primary" onClick={() => preview(sample(s))}>
+                <I.PanelsTopLeft />
+                Invoice designer
+              </button>
+            </div>
+            <p>
+              Save business details first. The designer uses saved company
+              information.
+            </p>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -1958,8 +2016,8 @@ function App() {
                     "Require external IRN for registered customers",
                     "checkbox",
                   ],
-                  ["paper", "Paper", papers],
-                  ["template", "Template", templates],
+                  ["paper", "Fallback paper", papers],
+                  ["template", "Fallback template", templates],
                   ["upi", "UPI ID"],
                   ["bank", "Bank details"],
                   ["terms", "Footer"],
@@ -1968,21 +2026,6 @@ function App() {
                   ["kitchen", "Kitchen printer", devices],
                 ]}
               />
-              <Picture v={v} set={V} k="logo" />
-              <Picture v={v} set={V} k="signature" />
-              <div className="grid">
-                {templates.map((t) => (
-                  <button
-                    type="button"
-                    key={t}
-                    className={v.template === t ? "active" : ""}
-                    onClick={() => V({ ...v, template: t })}
-                  >
-                    <I.FileText />
-                    {t}
-                  </button>
-                ))}
-              </div>
               <button id="submit" className="primary">
                 Save settings
               </button>
@@ -2387,17 +2430,34 @@ function App() {
       );
     if (popup === "Print preview")
       return (
-        <>
-          <section>
-            <Form
-              v={v}
-              set={V}
-              fields={[
-                ["paper", "Paper", papers],
-                ["template", "Template", templates],
-              ]}
-            />
-            <div className="tabs">
+        <Designer
+          v={v}
+          set={V}
+          settings={s}
+          printers={printers}
+          owner={owner}
+          save={designDefaults}
+          print={printing}
+          Form={Form}
+          Picture={Picture}
+          kindList={[
+            "Sale",
+            "Quotation",
+            "Proforma",
+            "Delivery challan",
+            "Purchase",
+            "Purchase order",
+            "Sales return",
+            "Purchase return","Receipt","Supplier payment","Expense","Adjustment",
+            "KOT",
+          ]}
+          changeKind={(kind) =>
+            V({ ...sample(v.settings, kind), design: printOptions(s, kind) })
+          }
+          balance={outstanding(v)}
+        >
+          {!v.sample && (
+            <>
               {due.has(v.id) && outstanding(v) > 0 && role !== "Cashier" && (
                 <button
                   onClick={() => {
@@ -2453,14 +2513,9 @@ function App() {
                   </button>
                 )}
               <button onClick={() => keys["Ctrl+d"][1]()}>Duplicate</button>
-              <button onClick={() => printing(true)}>PDF</button>
-              <button className="primary" onClick={() => printing()}>
-                Print · Ctrl P
-              </button>
-            </div>
-          </section>
-          <Invoice d={v} balance={outstanding(v)} />
-        </>
+            </>
+          )}
+        </Designer>
       );
     return (
       <form onSubmit={submit}>
@@ -2826,7 +2881,9 @@ function App() {
           }}
         >
           <div className="row">
-            <h3>{popup}</h3>
+            <h3>
+              {popup === "Print preview" && v.sample ? "Print settings" : popup}
+            </h3>
             {db && (
               <button onClick={() => B("")}>
                 <I.X />
@@ -2838,163 +2895,6 @@ function App() {
         </dialog>
       )}
       {msg && !popup && <output>{msg}</output>}
-    </div>
-  );
-}
-function Invoice({ d, balance }) {
-  let s = d.settings,
-    k = d.template === "Kitchen ticket",
-    roll = d.paper.includes("mm"),
-    width = roll
-      ? parseInt(d.paper) - 8
-      : d.paper === "A4 landscape"
-        ? 277
-        : d.paper === "A5"
-          ? 128
-          : 190;
-  return (
-    <div
-      className={"invoice " + d.template.split(" ")[0]}
-      style={{ width: width + "mm", fontSize: roll ? "10px" : "13px" }}
-    >
-      <style>
-        {"@page {size: " +
-          (roll
-            ? d.paper.replace(" ", "") +
-              " " +
-              Math.max(190, 150 + d.lines.length * 18) +
-              "mm"
-            : d.paper) +
-          ";margin:" +
-          (roll ? 3 : 9) +
-          "mm}"}
-      </style>
-      {s.logo && <img src={s.logo} width="70" />}
-      <h2>{s.name}</h2>
-      {s.address} {s.state} {s.gst && "GSTIN " + s.gst}
-      <h3>
-        {k
-          ? "Kitchen ticket"
-          : d.kind === "Sale"
-            ? s.tax === "Regular"
-              ? s.gst
-                ? "Tax invoice"
-                : "Invoice"
-              : s.tax === "Composition"
-                ? "Bill of supply"
-                : "Invoice"
-            : d.kind}
-      </h3>
-      {d.no} · {d.date} {d.table} {d.guests && " · " + d.guests + " guests"}{" "}
-      {k && new Date(d.time).toLocaleTimeString("en-IN")}
-      <p>
-        {d.person?.name || "Walk-in"} {d.person?.address} {d.person?.gst}
-      </p>
-      {roll
-        ? d.lines.map((l, j) => (
-            <div className="receipt" key={j}>
-              <b>
-                {k && l.cancel ? "CANCEL · " : ""}
-                {l.name}
-              </b>{" "}
-              {!k && l.hsn} {!k && l.rate + "%"}
-              {k && l.instruction && <div>{l.instruction}</div>}
-              <div className="row">
-                <span>
-                  {l.qty} {l.unit} {!k && "× " + M(l.price)}
-                </span>
-                {!k && <b>{M(l.net + l.tax)}</b>}
-              </div>
-            </div>
-          ))
-        : d.lines.length > 0 && (
-            <Table
-              heads={k ? ["Item", "Qty"] : ["Item", "Qty", "Rate", "Amount"]}
-              rows={d.lines.map((l) =>
-                k
-                  ? [
-                      (l.cancel ? "CANCEL · " : "") +
-                        l.name +
-                        (l.instruction ? " · " + l.instruction : ""),
-                      l.qty,
-                    ]
-                  : [
-                      l.name + " " + (l.hsn || "") + " " + l.rate + "%",
-                      l.qty + " " + (l.unit || ""),
-                      M(l.price),
-                      M(l.net + l.tax),
-                    ],
-              )}
-            />
-          )}
-      {!k && (
-        <>
-          {d.discount > 0 && <p>Discount {M(paise(d.discount))}</p>}
-          {d.tax > 0 && (
-            <p>
-              Taxable {M(d.net)} ·{" "}
-              {d.inter
-                ? "IGST " + M(d.igst)
-                : "CGST " + M(d.cgst) + " SGST " + M(d.sgst)}
-            </p>
-          )}
-          <h3>Total {M(d.total)}</h3>
-          {[
-            "Sale",
-            "Purchase",
-            "Sales return",
-            "Purchase return",
-            ...cash,
-          ].includes(d.kind) && (
-            <>
-              {d.method} {M(d.paid - paise(d.second || 0))}{" "}
-              {d.second > 0 &&
-                " + " + (d.secondary || "UPI") + " " + M(paise(d.second))}{" "}
-              {balance !== d.total - d.paid &&
-                " · Later payments " + M(d.total - d.paid - balance)}{" "}
-              · Due {M(balance)} {d.change > 0 && " · Change " + M(d.change)}
-            </>
-          )}
-          {d.allocations?.map((a) => (
-            <p key={a.id}>
-              {a.no} · {M(a.amount)}
-            </p>
-          ))}
-          {["Receipt", "Supplier payment"].includes(d.kind) &&
-            sum(d.allocations || [], (a) => a.amount) < d.total && (
-              <p>
-                On account{" "}
-                {M(d.total - sum(d.allocations || [], (a) => a.amount))}
-              </p>
-            )}
-          {d.kind === "Production" &&
-            d.lines
-              .flatMap((l) => l.inputs || [])
-              .map((a, i) => (
-                <p key={i}>
-                  {a.name} · {a.used} {a.unit} · {M(a.cost)}
-                </p>
-              ))}
-          {d.expenseCategory && <p>{d.expenseCategory}</p>}
-          <p>{s.bank}</p>
-          {s.upi && d.kind === "Sale" && balance > 0 && (
-            <QRCodeSVG
-              size={94}
-              value={
-                "upi://pay?pa=" +
-                encodeURIComponent(s.upi) +
-                "&pn=" +
-                encodeURIComponent(s.name) +
-                "&cu=INR&am=" +
-                (balance / 100).toFixed(2)
-              }
-            />
-          )}
-          {s.signature && <img src={s.signature} width="84" />}
-          <p>{s.terms}</p>
-        </>
-      )}
-      {d.note}
     </div>
   );
 }

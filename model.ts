@@ -613,3 +613,112 @@ export function tenderTotals(docs: any[]) {
   }
   return totals;
 }
+
+export const printPapers = [
+  "A4",
+  "A5",
+  "A4 landscape",
+  "A5 landscape",
+  "80 mm",
+  "58 mm",
+];
+export const printThemes = [
+  "Minimal",
+  "Classic GST",
+  "Modern",
+  "Compact",
+  "Premium",
+  "Retail POS",
+  "Restaurant",
+];
+export function printOptions(settings, kind, paper?: string) {
+  const profile = settings.printProfiles?.[kind] || {};
+  const requested =
+    paper ||
+    profile.defaultPaper ||
+    (kind === "KOT" ? "80 mm" : settings.paper);
+  const size = printPapers.includes(requested) ? requested : "A4";
+  const roll = size.endsWith("mm"),
+    small = size.startsWith("A5");
+  const config = profile.sizes?.[size] || {};
+  const theme = config.template || settings.template;
+  return {
+    font: "Inter",
+    fontSize: roll ? 10 : small ? 11 : 13,
+    margin: roll ? 3 : small ? 7 : 10,
+    color: "#1764c0",
+    serial: !roll,
+    hsn: true,
+    taxRate: true,
+    sku: false,
+    unit: true,
+    itemDiscount: false,
+    taxable: false,
+    taxAmount: false,
+    batch: false,
+    expiry: false,
+    words: !roll,
+    logo: true,
+    signature: !roll,
+    bank: true,
+    qr: true,
+    terms: true,
+    copy: "Unlabelled",
+    copies: 1,
+    ...config,
+    paper: size,
+    template:
+      kind === "KOT"
+        ? "Kitchen ticket"
+        : printThemes.includes(theme)
+          ? theme
+          : "Minimal",
+  };
+}
+export function updateProfile(settings, kind, config) {
+  const profiles = settings.printProfiles || {},
+    profile = profiles[kind] || {};
+  return {
+    ...settings,
+    printProfiles: {
+      ...profiles,
+      [kind]: {
+        defaultPaper: config.paper,
+        sizes: { ...profile.sizes, [config.paper]: config },
+      },
+    },
+  };
+}
+export function rupeeWords(amount: number) {
+  if (!Number.isSafeInteger(amount) || amount < 0)
+    throw Error("Invalid amount");
+  const small =
+    "Zero One Two Three Four Five Six Seven Eight Nine Ten Eleven Twelve Thirteen Fourteen Fifteen Sixteen Seventeen Eighteen Nineteen".split(
+      " ",
+    );
+  const tens = "  Twenty Thirty Forty Fifty Sixty Seventy Eighty Ninety".split(
+    " ",
+  );
+  function say(n: number): string {
+    if (n < 20) return small[n];
+    if (n < 100)
+      return tens[Math.floor(n / 10)] + (n % 10 ? " " + small[n % 10] : "");
+    const unit = n >= 1e7 ? 1e7 : n >= 1e5 ? 1e5 : n >= 1000 ? 1000 : 100;
+    return (
+      say(Math.floor(n / unit)) +
+      " " +
+      { 100: "Hundred", 1000: "Thousand", 100000: "Lakh", 10000000: "Crore" }[
+        unit
+      ] +
+      (n % unit ? " " + say(n % unit) : "")
+    );
+  }
+  const r = Math.floor(amount / 100),
+    p = amount % 100;
+  return (
+    say(r) +
+    (r === 1 ? " Rupee" : " Rupees") +
+    (p ? " and " + say(p) + (p === 1 ? " Paisa" : " Paise") : "") +
+    " Only"
+  );
+}

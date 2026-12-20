@@ -283,15 +283,45 @@ else
       }
       if (m === "printers")
         return (await w.webContents.getPrintersAsync()).map((p) => p.name);
-      if (m === "print")
+      if (m === "print") {
+        if (
+          !Number.isInteger(b?.copies) ||
+          b.copies < 1 ||
+          b.copies > 5 ||
+          ![58, 80, 148, 210, 297].includes(b.width) ||
+          !Number.isFinite(b.height) ||
+          b.height < 10 ||
+          b.height > 3000
+        )
+          throw Error("Invalid print settings");
+        const landscape = b.width > 80 && b.width > b.height;
+        const pageSize = {
+          width: (landscape ? b.height : b.width) * 1000,
+          height: (landscape ? b.width : b.height) * 1000,
+        };
         return new Promise((resolve, reject) =>
           w.webContents.print(
-            { silent: !!a, deviceName: a || "", printBackground: true },
+            {
+              silent: !!a,
+              deviceName: a || "",
+              printBackground: true,
+              copies: b.copies,
+              landscape,
+              pageSize,
+              margins: { marginType: "none" },
+            },
             (ok, msg) => (ok ? resolve(true) : reject(Error(msg))),
           ),
         );
+      }
       if (m === "pdf") {
-        let f = dialog.showSaveDialogSync(w, { defaultPath: "Invoice.pdf" });
+        let f = dialog.showSaveDialogSync(w, {
+          defaultPath:
+            String(b?.name || "Invoice").replace(/[^a-zA-Z0-9_-]/g, "-") +
+            ".pdf",
+          filters: [{ name: "PDF", extensions: ["pdf"] }],
+        });
+        if (f && !f.toLowerCase().endsWith(".pdf")) f += ".pdf";
         if (f)
           fs.writeFileSync(
             f,
