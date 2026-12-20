@@ -268,6 +268,8 @@ function App() {
   const [prefs, G] = state<any>({}),
     [compact, Z] = state(localStorage.density === "compact"),
     [bindings, Y] = state(JSON.parse(localStorage.shortcuts || "{}"));
+  const [network, setNetwork] = state(""),
+    [offline, setOffline] = state(false);
   const [location, setLocation] = state("");
   const [showBill, display] = state(false),
     [lastSale, receipt] = state<any>(null);
@@ -323,7 +325,12 @@ function App() {
       };
     }
     if (desk) {
-      let r = await desk("open", id, user, pw, data);
+      const joining = v.lan === true && !create && id !== "Demo";
+      let r = joining
+        ? await desk("lanJoin", v.code, user, pw)
+        : await desk("open", id, user, pw, data);
+      setNetwork(joining ? "LAN staff" : "");
+      setOffline(false);
       data = r.data;
       R(r.role);
       setUsername(r.user);
@@ -355,6 +362,8 @@ function App() {
     display(false);
     receipt(null);
     let list = desk ? await desk("list") : [];
+    setNetwork("");
+    setOffline(false);
     C(list);
     D(null);
     G({});
@@ -368,6 +377,32 @@ function App() {
       else await open();
     });
   }, []);
+  effect(() => {
+    if (!network || !db || !desk) return;
+    let cancelled = false,
+      running = false;
+    const timer = setInterval(async () => {
+      if (running || busy.current) return;
+      running = true;
+      try {
+        const result = await desk("sync", db.rev, true);
+        if (cancelled || busy.current) return;
+        setOffline(false);
+        if ((result.data || result.changes) && !popup) {
+          const updated = result.data || applySales(db, result.changes);
+          D((current) => (current === db ? updated : current));
+        }
+      } catch {
+        if (!cancelled) setOffline(true);
+      } finally {
+        running = false;
+      }
+    }, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [network, db, popup]);
   async function applyFulfil(op) {
     if (busy.current) return;
     busy.current = true;
@@ -709,20 +744,7 @@ function App() {
         if (busy.current) return;
         busy.current = true;
         try {
-          const {
-            rev,
-            doc,
-            items: changes,
-          } = await desk("checkout", db.rev, x);
-          const items = db.items.slice();
-          for (const [i, row] of changes) items[i] = row;
-          const next = {
-            ...db,
-            rev,
-            items,
-            docs: [doc, ...db.docs],
-            held: db.held.filter((h) => h.id !== doc.id),
-          };
+          const next = applySales(db, [await desk("checkout", db.rev, x)]);
           D(next);
           finish(next);
           flash("Saved · Sale");
@@ -2536,6 +2558,7 @@ function App() {
             </form>
             {desk && (
               <>
+                {!demo && <LanHost flash={flash} setNetwork={setNetwork} />}
                 <h3>Security & data</h3>
                 <BackupControls desk={desk} flash={flash} />
                 <p>Company records and daily backups · {location}</p>
@@ -2590,16 +2613,17 @@ function App() {
     run(async () => {
       if (
         popup === "Company" &&
+        !v.lan &&
         v.company === "+" &&
         (!v.name?.trim() || companies.includes(v.name) || v.name === "Demo")
       )
         throw Error("Choose a unique company name");
       if (popup === "Company")
         return open(
-          v.company === "+" ? v.name.trim() : v.company,
+          v.lan ? "LAN" : v.company === "+" ? v.name.trim() : v.company,
           v.user,
           v.password || "",
-          v.company === "+",
+          !v.lan && v.company === "+",
         );
       if (popup === "Change password") {
         if (v.next !== v.repeat) throw Error("New passwords do not match");
@@ -3107,7 +3131,46 @@ function App() {
       );
     return (
       <form onSubmit={submit}>
-        {popup === "Company" ? (
+        {popup === "Company" && desk && (
+          <div className="tabs">
+            <button
+              type="button"
+              className={!v.lan ? "primary" : ""}
+              onClick={() =>
+                V({
+                  company: companies.find((n) => n !== "Demo") || "Demo",
+                  user: "Owner",
+                })
+              }
+            >
+              This computer
+            </button>
+            <button
+              type="button"
+              className={v.lan ? "primary" : ""}
+              onClick={() => V({ lan: true, user: "" })}
+            >
+              <I.Network size={16} /> Join LAN
+            </button>
+          </div>
+        )}
+        {popup === "Company" && v.lan ? (
+          <>
+            <p>
+              Get the code from Settings on the host. Use your Manager or
+              Cashier account.
+            </p>
+            <Form
+              v={v}
+              set={V}
+              fields={[
+                ["code", "LAN code", "text", required],
+                ["user", "Username", "text", required],
+                ["password", "Password", "password", required],
+              ]}
+            />
+          </>
+        ) : popup === "Company" ? (
           <Form
             v={v}
             set={V}
@@ -3331,9 +3394,11 @@ function App() {
         )}
         <button id="submit" className="primary">
           {popup === "Company"
-            ? v.company === "+"
-              ? "Create company"
-              : "Open company"
+            ? v.lan
+              ? "Connect"
+              : v.company === "+"
+                ? "Create company"
+                : "Open company"
             : "Save"}
         </button>
       </form>
@@ -3396,6 +3461,15 @@ function App() {
           </aside>
           <div className="body">
             <header>
+              {network && (
+                <button
+                  title="Switch company or disconnect"
+                  onClick={() => run(login)}
+                >
+                  <I.Network size={16} />
+                  {offline ? "LAN unavailable · Reconnect" : network}
+                </button>
+              )}
               <button title="Sidebar" onClick={keys["Ctrl+b"][1]}>
                 <I.PanelLeft />
               </button>
@@ -3657,4 +3731,102 @@ function BackupControls({ desk, flash }) {
       )}
     </article>
   );
+}
+
+function LanHost({ flash, setNetwork }) {
+  const [info, update] = state<any>({ ips: [] }),
+    [ip, choose] = state(""),
+    [pending, setPending] = state(false);
+  effect(() => {
+    desk("lanStatus")
+      .then((data) => {
+        update(data);
+        choose(data.ips[0] || "");
+      })
+      .catch(flash);
+  }, []);
+  async function toggle() {
+    setPending(true);
+    try {
+      const code = info.code
+        ? await desk("lanStop")
+        : await desk("lanStart", ip);
+      update({ ...info, code });
+      setNetwork(code ? "LAN host" : "");
+    } catch (e) {
+      flash(e);
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <section>
+      <h3>
+        <I.Network size={18} /> LAN access
+      </h3>
+      <p>
+        Share this company with trusted staff on a private network. Keep this
+        computer awake and signed in. Signing out disconnects staff.
+      </p>
+      {info.code ? (
+        <label>
+          Private LAN code
+          <input
+            aria-label="Private LAN code"
+            readOnly
+            value={info.code}
+            onFocus={(e) => e.target.select()}
+          />
+        </label>
+      ) : info.ips.length ? (
+        <label>
+          Host address
+          <select value={ip} onChange={(e) => choose(e.target.value)}>
+            {info.ips.map((address) => (
+              <option key={address}>{address}</option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        <p>Connect to a private IPv4 network to start sharing.</p>
+      )}
+      <div className="tabs">
+        <button disabled={pending || (!info.code && !ip)} onClick={toggle}>
+          {info.code ? "Stop sharing" : "Start LAN sharing"}
+        </button>
+        {info.code && (
+          <button
+            onClick={() =>
+              navigator.clipboard
+                .writeText(info.code)
+                .then(() => flash("LAN code copied"))
+                .catch(flash)
+            }
+          >
+            Copy LAN code
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function applySales(db, changes) {
+  const items = db.items.slice(),
+    docs = [],
+    sold = new Set();
+  let rev = db.rev;
+  for (const change of changes) {
+    if (change.rev !== ++rev) throw Error("Refresh company before continuing");
+    for (const [i, row] of change.items) items[i] = row;
+    docs.unshift(change.doc);
+    sold.add(change.doc.id);
+  }
+  return {
+    ...db,
+    rev,
+    items,
+    docs: docs.concat(db.docs),
+    held: db.held.filter((h) => !sold.has(h.id)),
+  };
 }

@@ -252,11 +252,11 @@ else
         )
       );
     }
-    function log(action) {
+    function log(action, actor = user) {
       db.prepare("insert into log values(?,?,?,?)").run(
         id,
         new Date().toISOString(),
-        user,
+        actor,
         action,
       );
     }
@@ -292,87 +292,19 @@ else
       transaction,
       daily,
     });
-    ipcMain.handle("desk", async (e, m, a, b, c, d) => {
-      if (e.senderFrame !== w.webContents.mainFrame) throw Error("Denied");
-      if (nicBusy) throw Error("NIC request in progress. Please wait.");
-      if (m.startsWith("nic")) {
-        if (role !== "Owner" || id === "Demo")
-          throw Error("NIC requires a signed-in business owner");
-        nicBusy = true;
-        try {
-          return await nic(id, user, get(), m, a);
-        } finally {
-          nicBusy = false;
-        }
-      }
-      if (m === "list" || m === "open") endDisplay();
-      if (m === "list") {
-        role = null;
-        return db
-          .prepare("select id from books")
-          .all()
-          .map((r) => r.id);
-      }
-      if (m === "open") {
-        role = null;
-        id = a;
-        user = b;
-        if (!id.trim() || id === "+" || (d && !get() && id.trim() !== id))
-          throw Error("Company required");
-        if (!get() && d) {
-          transaction(() => {
-            store.write(id, null, d);
-            if (id !== "Demo") add(b, c, "Owner");
-            log("Created");
-          });
-        }
-        if (id === "Demo" && get()) role = "Owner";
-        else {
-          const r = db
-            .prepare("select * from users where company=? and name=?")
-            .get(id, b);
-          if (!validPassword(r, c))
-            throw Error("Check your username and password");
-          role = r.role;
-          log("Signed in");
-        }
-        return { data: get(), role, user };
-      }
-      if (!role) throw Error("Sign in");
-      if (m === "display") {
-        if (a === "off") {
-          endDisplay();
-          return false;
-        }
-        if (a === "on" && !screenWindow) {
-          const { screen } = require("electron");
-          const other = screen
-            .getAllDisplays()
-            .find((d) => d.id !== screen.getDisplayMatching(w.getBounds()).id);
-          const win = new BrowserWindow({
-            width: 840,
-            height: 640,
-            ...(other ? other.workArea : {}),
-            autoHideMenuBar: true,
-            show: false,
-            webPreferences: {
-              preload: path.join(__dirname, "customer.cjs"),
-              sandbox: true,
-              contextIsolation: true,
-            },
-          });
-          screenWindow = win;
-          win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-          win.webContents.on("will-navigate", (e) => e.preventDefault());
-          win.on("closed", () => {
-            if (screenWindow === win) screenWindow = null;
-          });
-          await win.loadFile(path.join(__dirname, "customer.html"));
-          if (screenWindow === win) win.showInactive();
-        }
-        if (screenWindow) screenWindow.webContents.send("bill", b);
-        return !!screenWindow;
-      }
+    const actions = new Set([
+      "fulfil",
+      "jobs",
+      "buying",
+      "rewards",
+      "shift",
+      "finance",
+      "order",
+      "checkout",
+      "save",
+    ]);
+    function perform(user, role, m, a, b, c) {
+      const log = (action) => audit(action, user);
       if (m === "fulfil") {
         const old = get();
         if (old.rev !== a) throw Error("Reopen company to refresh orders");
@@ -490,11 +422,16 @@ else
         voucher(next.docs[0]);
         next.rev = old.rev + 1;
         daily();
-        return transaction(() => {
+        const saved = transaction(() => {
           const delta = store.checkout(id, old, next);
           log("Sale " + delta.doc.no);
           return delta;
         });
+        if (hosting) {
+          recent.push(saved);
+          if (recent.length > 32) recent.shift();
+        }
+        return saved;
       }
       if (m === "save") {
         const old = get();
@@ -611,6 +548,201 @@ else
         });
         return true;
       }
+      throw Error("Unknown action");
+    }
+    const audit = log;
+    const lan = require("./lan.cjs");
+    let hosting,
+      client,
+      starting = false;
+    const recent = [];
+    function sync(rev, incremental = false) {
+      const data = get();
+      if (incremental && Number.isSafeInteger(rev) && rev < data.rev) {
+        const changes = recent.filter((x) => x.rev > rev);
+        if (
+          changes.length === data.rev - rev &&
+          changes.every((x, i) => x.rev === rev + i + 1)
+        )
+          return { changes };
+      }
+      return { data: data.rev === rev ? null : data, hosting: !!hosting };
+    }
+    const account = (name) =>
+      db
+        .prepare("select * from users where company=? and name=?")
+        .get(id, name);
+    function authenticate(name, password) {
+      const r = account(name);
+      if (
+        !hosting ||
+        !["Cashier", "Manager"].includes(r?.role) ||
+        !validPassword(r, password)
+      )
+        throw Error("Check staff username and password");
+      log("LAN sign-in", name);
+      return { user: name, role: r.role, hash: r.hash };
+    }
+    function execute(session, m, a, b, c) {
+      const r = account(session.user);
+      if (
+        !hosting ||
+        !r?.enabled ||
+        r.hash !== session.hash ||
+        r.role !== session.role
+      )
+        throw Object.assign(Error("Access changed. Sign in again."), {
+          code: "REVOKED",
+        });
+      if (nicBusy) throw Error("Host is processing NIC. Please wait.");
+      if (m === "initial") return { data: get(), role: r.role, user: r.name };
+      if (m === "sync") return sync(a, b);
+      if (
+        !actions.has(m) ||
+        m === "finance" ||
+        (m === "save" && b === "Settings")
+      )
+        throw Error("Host only");
+      return perform(r.name, r.role, m, a, b, c);
+    }
+    function disconnect() {
+      recent.length = 0;
+      hosting?.stop();
+      hosting = null;
+      client?.close();
+      client = null;
+    }
+    w.on("closed", disconnect);
+    w.webContents.on("did-start-loading", disconnect);
+    ipcMain.handle("desk", async (e, m, a, b, c, d) => {
+      if (e.senderFrame !== w.webContents.mainFrame) throw Error("Denied");
+      if (nicBusy) throw Error("NIC request in progress. Please wait.");
+      if (starting) throw Error("Connecting. Please wait.");
+      if (["list", "open", "lanJoin"].includes(m)) disconnect();
+      if (m === "lanJoin") {
+        role = null;
+        id = null;
+        user = null;
+        starting = true;
+        try {
+          client = await lan.connect(a, b, c);
+          const initial = client.initial;
+          delete client.initial;
+          return initial;
+        } finally {
+          starting = false;
+        }
+      }
+      if (client && !["display", "printers", "print", "pdf"].includes(m))
+        return client.call(m, a, b, c);
+      if (m.startsWith("nic")) {
+        if (role !== "Owner" || id === "Demo")
+          throw Error("NIC requires a signed-in business owner");
+        nicBusy = true;
+        try {
+          return await nic(id, user, get(), m, a);
+        } finally {
+          nicBusy = false;
+        }
+      }
+      if (m === "list" || m === "open") endDisplay();
+      if (m === "list") {
+        role = null;
+        return db
+          .prepare("select id from books")
+          .all()
+          .map((r) => r.id);
+      }
+      if (m === "open") {
+        role = null;
+        id = a;
+        user = b;
+        if (!id.trim() || id === "+" || (d && !get() && id.trim() !== id))
+          throw Error("Company required");
+        if (!get() && d) {
+          transaction(() => {
+            store.write(id, null, d);
+            if (id !== "Demo") add(b, c, "Owner");
+            log("Created");
+          });
+        }
+        if (id === "Demo" && get()) role = "Owner";
+        else {
+          const r = db
+            .prepare("select * from users where company=? and name=?")
+            .get(id, b);
+          if (!validPassword(r, c))
+            throw Error("Check your username and password");
+          role = r.role;
+          log("Signed in");
+        }
+        return { data: get(), role, user };
+      }
+      if (!role && !client) throw Error("Sign in");
+      if (m === "display") {
+        if (a === "off") {
+          endDisplay();
+          return false;
+        }
+        if (a === "on" && !screenWindow) {
+          const { screen } = require("electron");
+          const other = screen
+            .getAllDisplays()
+            .find((d) => d.id !== screen.getDisplayMatching(w.getBounds()).id);
+          const win = new BrowserWindow({
+            width: 840,
+            height: 640,
+            ...(other ? other.workArea : {}),
+            autoHideMenuBar: true,
+            show: false,
+            webPreferences: {
+              preload: path.join(__dirname, "customer.cjs"),
+              sandbox: true,
+              contextIsolation: true,
+            },
+          });
+          screenWindow = win;
+          win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+          win.webContents.on("will-navigate", (e) => e.preventDefault());
+          win.on("closed", () => {
+            if (screenWindow === win) screenWindow = null;
+          });
+          await win.loadFile(path.join(__dirname, "customer.html"));
+          if (screenWindow === win) win.showInactive();
+        }
+        if (screenWindow) screenWindow.webContents.send("bill", b);
+        return !!screenWindow;
+      }
+      if (actions.has(m)) return perform(user, role, m, a, b, c);
+      if (m === "sync") return sync(a, b);
+      if (m === "lanStatus" && role === "Owner" && id !== "Demo")
+        return { ips: lan.interfaces(), code: hosting?.code };
+      if (m === "lanStart" && role === "Owner" && id !== "Demo") {
+        if (hosting || starting) throw Error("LAN already active");
+        starting = true;
+        try {
+          const server = await lan.host(a, authenticate, execute);
+          try {
+            log("Started LAN sharing");
+          } catch (e) {
+            server.stop();
+            throw e;
+          }
+          hosting = server;
+          return server.code;
+        } finally {
+          starting = false;
+        }
+      }
+      if (m === "lanStop" && role === "Owner") {
+        recent.length = 0;
+        hosting?.stop();
+        hosting = null;
+        log("Stopped LAN sharing");
+        return;
+      }
+      if (m === "restore" && hosting)
+        throw Error("Stop LAN sharing before restoring");
       if (m === "printers")
         return (await w.webContents.getPrintersAsync()).map((p) => p.name);
       if (m === "print") {
