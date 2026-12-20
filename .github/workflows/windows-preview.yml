@@ -1,0 +1,40 @@
+name: Windows preview installer
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  installer:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build and test
+        run: |
+          npm ci
+          npm run build
+          npm run check
+          npm test
+      - name: Package Windows x64
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nsis
+          curl -fsSL --retry 3 https://github.com/electron/electron/releases/download/v41.5.0/electron-v41.5.0-win32-x64.zip -o runtime.zip
+          echo '80ca17147647872ddf2c5322e7aad198b67ab179954998eebc295316861ecd51  runtime.zip' | sha256sum -c -
+          unzip -q runtime.zip -d /tmp/win
+          node brand.mjs /tmp/win
+          node manifest.mjs /tmp/win
+          makensis -DRUNTIME=/tmp/win setup.nsi
+          sha256sum Omega-Books-*-Setup-x64.exe > SHA256.txt
+      - name: Attach to prepared preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(node -p 'require("./app/package.json").version')"
+          test "$GITHUB_REF" = "refs/tags/$tag"
+          test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
+          gh release upload "$tag" Omega-Books-*-Setup-x64.exe SHA256.txt --clobber
