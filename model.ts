@@ -720,6 +720,16 @@ export function printOptions(settings, kind, paper?: string) {
   const config = profile.sizes?.[size] || {};
   const theme = config.template || settings.template;
   return {
+    header: "Template",
+    logoSize: "Medium",
+    spacing: "Standard",
+    gridStyle: "Template",
+    columnOrder: "Standard",
+    monochrome: false,
+    contact: true,
+    message: "",
+    itemLabel: "",
+    qtyLabel: "",
     font: "Inter",
     fontSize: roll ? 10 : small ? 11 : 13,
     margin: roll ? 3 : small ? 7 : 10,
@@ -751,6 +761,16 @@ export function printOptions(settings, kind, paper?: string) {
           ? theme
           : "Minimal",
   };
+}
+export function applyLayouts(settings, drafts, kind, design) {
+  let next = settings;
+  for (const [doc, papers] of Object.entries(drafts || {})) {
+    const previous = printOptions(settings, doc).paper;
+    for (const config of Object.values(papers))
+      next = updateProfile(next, doc, config);
+    next.printProfiles[doc].defaultPaper = previous;
+  }
+  return updateProfile(next, kind, design);
 }
 export function updateProfile(settings, kind, config) {
   const profiles = settings.printProfiles || {},

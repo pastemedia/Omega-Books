@@ -1312,6 +1312,7 @@ var model_exports = {};
 __export(model_exports, {
   activeShift: () => activeShift,
   advanceLeft: () => advanceLeft,
+  applyLayouts: () => applyLayouts,
   available: () => available,
   balances: () => balances,
   bankAction: () => bankAction,
@@ -2876,6 +2877,16 @@ function printOptions(settings, kind, paper) {
   const config = profile.sizes?.[size] || {};
   const theme = config.template || settings.template;
   return {
+    header: "Template",
+    logoSize: "Medium",
+    spacing: "Standard",
+    gridStyle: "Template",
+    columnOrder: "Standard",
+    monochrome: false,
+    contact: true,
+    message: "",
+    itemLabel: "",
+    qtyLabel: "",
     font: "Inter",
     fontSize: roll ? 10 : small ? 11 : 13,
     margin: roll ? 3 : small ? 7 : 10,
@@ -2902,6 +2913,16 @@ function printOptions(settings, kind, paper) {
     paper: size,
     template: kind === "KOT" ? "Kitchen ticket" : printThemes.includes(theme) ? theme : "Minimal"
   };
+}
+function applyLayouts(settings, drafts, kind, design) {
+  let next = settings;
+  for (const [doc, papers] of Object.entries(drafts || {})) {
+    const previous = printOptions(settings, doc).paper;
+    for (const config of Object.values(papers))
+      next = updateProfile(next, doc, config);
+    next.printProfiles[doc].defaultPaper = previous;
+  }
+  return updateProfile(next, kind, design);
 }
 function updateProfile(settings, kind, config) {
   const profiles = settings.printProfiles || {}, profile = profiles[kind] || {};
@@ -4076,6 +4097,7 @@ function fulfil(db, a, user, role) {
 0 && (module.exports = {
   activeShift,
   advanceLeft,
+  applyLayouts,
   available,
   balances,
   bankAction,

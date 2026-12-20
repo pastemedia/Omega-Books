@@ -34,7 +34,7 @@ import {
   blank,
   calculate,
   printOptions,
-  updateProfile,
+  applyLayouts,
   printPapers,
   printThemes,
   tenderTotals,
@@ -650,13 +650,23 @@ function App() {
   function designDefaults() {
     const brand = v.sample
       ? Object.fromEntries(
-          ["logo", "signature", "terms", "bank", "upi"].map((k) => [
-            k,
-            v.settings[k],
-          ]),
+          [
+            "logo",
+            "signature",
+            "terms",
+            "bank",
+            "upi",
+            "tagline",
+            "printContact",
+          ].map((k) => [k, v.settings[k]]),
         )
       : {};
-    const updated = updateProfile({ ...s, ...brand }, v.kind, v.design);
+    const updated = applyLayouts(
+      { ...s, ...brand },
+      v.layoutDraft,
+      v.kind,
+      v.design,
+    );
     save({ ...db, settings: updated }, "Settings", () => {
       G({ ...prefs, ...brand, printProfiles: updated.printProfiles });
       B("");
@@ -2913,7 +2923,13 @@ function App() {
             "KOT",
           ]}
           changeKind={(kind) =>
-            V({ ...sample(v.settings, kind), design: printOptions(s, kind) })
+            V({
+              ...sample(v.settings, kind),
+              layoutDraft: v.layoutDraft,
+              design:
+                v.layoutDraft?.[kind]?.[printOptions(s, kind).paper] ||
+                printOptions(s, kind),
+            })
           }
           balance={outstanding(v)}
         >

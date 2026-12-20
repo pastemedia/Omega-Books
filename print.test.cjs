@@ -148,6 +148,50 @@ fs.mkdirSync(out, { recursive: true });
       assert(page.includes("HSN / SAC"));
     await choose("Paper", "58 mm");
     await pdf("Long roll", "Merchandise 95");
+    await p.keyboard.press("Escape");
+    await open();
+    await p.click('summary:has-text("Company branding")');
+    await p.getByLabel("Business tagline").fill("Sound and accessories");
+    await p.getByLabel("Phone, email or website").fill("shop@example.com");
+    await p.click('summary:has-text("Company branding")');
+    await p.click('summary:has-text("Layout & labels")');
+    await choose("Table rules", "Grid");
+    await choose("Header layout", "Reversed");
+    await choose("Column order", "Quantity first");
+    await p.getByLabel("Item heading").fill("Product");
+    await p.getByLabel("Closing message").fill("Thank you for visiting");
+    await p.getByLabel("Preview zoom").selectOption("75%");
+    const branded = await pdf("Branded-A4", "Product");
+    assert(
+      branded.includes("shop@example.com") &&
+        branded.includes("Thank you for visiting"),
+    );
+    await p.getByLabel("Preview zoom").selectOption("Fit");
+    await choose("Paper", "A5");
+    await choose("Copy style from", "A4");
+    await choose("Row spacing", "Tight");
+    await choose("Header layout", "Centered");
+    await pdf("Branded-A5", "Sound and accessories");
+    await choose("Paper", "58 mm");
+    await choose("Template", "Retail POS");
+    await p.getByLabel("Black & white").check();
+    await p.getByLabel("Closing message").fill("See you soon");
+    await pdf("Branded-58mm", "See you soon");
+    await choose("Paper", "A4");
+    assert.equal(await p.getByLabel("Item heading").inputValue(), "Product");
+    await p.locator(".tools").evaluate((n) => (n.scrollTop = 410));
+    await p.screenshot({ path: out + "/Studio24.png" });
+    await p.keyboard.press("Control+s");
+    await p.waitForSelector("dialog", { state: "detached" });
+    await p.reload();
+    await open();
+    const profiles = await p.evaluate(
+      () => JSON.parse(localStorage.books).settings.printProfiles.Sale,
+    );
+    assert.equal(profiles.defaultPaper, "A4");
+    assert.equal(profiles.sizes["58 mm"].monochrome, true);
+    assert.equal(profiles.sizes.A5.spacing, "Tight");
+    assert.equal(profiles.sizes.A4.columnOrder, "Quantity first");
   } finally {
     await b.close();
   }

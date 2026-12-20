@@ -1,4 +1,14 @@
-# Omega Books 2.3 · offline Windows billing preview
+# Omega Books 2.4 · offline Windows billing preview
+
+## Phase 16 · Invoice designer
+
+Back up before upgrading. As Owner, open Settings with F12, save your business details and open Invoice designer. Use Tab and arrow keys to navigate. Ctrl+P prints the current preview and Ctrl+S saves all edited layouts. Closing the designer discards unsaved edits.
+
+- In Company branding, add a logo, tagline, contact line, signature, footer and payment details. Branding is shared across new documents. Kitchen tickets omit contact and payment information.
+- Switch between documents and paper sizes without losing layout drafts. The paper selected when you save becomes the default for the current document type. Other document types retain their default paper. Revert layout resets only the current paper. Company branding edits remain.
+- Layout & labels controls header alignment, logo size, table rules, column order, item and quantity headings, contact visibility and the closing message. Rolls use stacked items. Narrow pages may move tax details under the item description.
+- Copy style from another paper to reuse the theme, typeface, accent, logo size, spacing, monochrome, table rules and header alignment. The target keeps its printer, margins, text size and fields. For thermal receipts choose Black & white and review a sample on your actual printer.
+- Preview zoom affects the screen only. Choose Tight for compact invoices or Airy for more writing space. Verify page breaks using PDF before printing a large run.
 
 ## Phase 15 · Excel migration and backup verification
 
@@ -129,7 +139,7 @@ Settle or review held orders before upgrading. Older orders lack kitchen change 
 
 ## Start here
 
-Run Omega-Books-2.3-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
+Run Omega-Books-2.4-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
 
 Try Orbit Electronics in Demo. Click the company name at the bottom left, choose Create new company, enter a unique name and owner credentials. Keep your password safe. Each company has a separate set of records within one local SQLite file. Anyone with access to the Windows profile may be able to read these files. Use a protected Windows account and encrypted disk. Demo is open to all users.
 

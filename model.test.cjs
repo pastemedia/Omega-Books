@@ -630,3 +630,27 @@ test("gift issuance creates liability, redemption preserves tax and excludes vou
     ),
   );
 });
+test("Designer saves multiple paper drafts without changing other document defaults", () => {
+  const { applyLayouts } = require("./app/logic.cjs");
+  const settings = { paper: "A4" };
+  const roll = {
+    ...printOptions(settings, "Sale", "58 mm"),
+    message: "Thanks",
+  };
+  const sale = printOptions(settings, "Sale", "A5");
+  const quote = {
+    ...printOptions(settings, "Quotation", "80 mm"),
+    header: "Centered",
+  };
+  const saved = applyLayouts(
+    settings,
+    { Sale: { "58 mm": roll }, Quotation: { "80 mm": quote } },
+    "Sale",
+    sale,
+  );
+  assert.equal(printOptions(saved, "Sale").paper, "A5");
+  assert.equal(printOptions(saved, "Quotation").paper, "A4");
+  assert.equal(printOptions(saved, "Quotation", "80 mm").header, "Centered");
+  assert.equal(printOptions(saved, "Sale", "58 mm").message, "Thanks");
+  assert.equal(settings.printProfiles, undefined);
+});

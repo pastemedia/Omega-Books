@@ -127,7 +127,7 @@
   }
   .canvas .invoice {
     margin: auto;
-    zoom: var(--fit, 1);
+    zoom: var(--previewZoom, var(--fit, 1));
     box-shadow: 0 4px 20px #16284826;
     box-sizing: content-box;
     padding: var(--paperMargin);
@@ -479,4 +479,108 @@
 }
 .invoice.stacked .billGrid td.itemName small {
   overflow-wrap: break-word;
+}
+.invoice .tagline {
+  font-size: 1em;
+  letter-spacing: normal;
+  margin: 0;
+  display: block;
+  margin-bottom: 0.4em;
+  color: var(--inkPrint);
+}
+.invoice .closingMessage {
+  break-inside: avoid;
+  text-align: center;
+  margin-top: 1em;
+  font-weight: 600;
+}
+.invoice[data-header="Centered"] .headBill,
+.invoice[data-header="Centered"] .seller,
+.invoice[data-header="Centered"] .headBill > div {
+  display: block;
+  text-align: center;
+}
+.invoice[data-header="Centered"] .seller {
+  margin-bottom: 0.7em;
+}
+.invoice[data-header="Reversed"]:not(.roll) .headBill {
+  flex-direction: row-reverse;
+}
+.invoice[data-header="Reversed"] .headBill > div:last-child {
+  text-align: left;
+}
+.invoice[data-header="Reversed"] .seller {
+  text-align: right;
+  flex-direction: row-reverse;
+}
+.invoice[data-logo="Small"] .seller img {
+  width: 3.5em;
+  height: 2.6em;
+}
+.invoice[data-logo="Large"] .seller img {
+  width: 8em;
+  max-width: 100%;
+  height: 5.5em;
+}
+.invoice[data-spacing="Tight"] :is(.billGrid td, .receipt) {
+  padding-block: 0.23em;
+  line-height: 1.22;
+}
+.invoice[data-spacing="Airy"] :is(.billGrid td, .receipt) {
+  padding-block: 1em;
+}
+.invoice[data-grid="Grid"] .billGrid :is(th, td) {
+  border: 1px solid #949ba5;
+}
+.invoice[data-grid="Striped"] .billGrid tbody tr:nth-child(even) td {
+  background: #eef2f7;
+}
+.invoice[data-grid="Plain"] .billGrid :is(th, td) {
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+.invoice[data-mono="true"] {
+  --inkPrint: #000 !important;
+  --border: #444;
+  color: black;
+}
+.invoice[data-mono="true"] :is(img, svg) {
+  filter: grayscale(1);
+}
+.invoice[data-mono="true"]
+  :is(
+    .headBill,
+    .billGrid :is(td, th),
+    .grand,
+    .recipient,
+    .footerBill,
+    small,
+    h2,
+    .copy,
+    .tagline
+  ) {
+  background: white !important;
+  color: black !important;
+  border-color: black !important;
+}
+.invoice[data-spacing="Tight"] .headBill,
+.invoice[data-spacing="Tight"] .recipient {
+  padding-block: 0.55em;
+}
+.invoice[data-spacing="Tight"] .summaryBill {
+  margin-block: 0.5em;
+}
+.invoice[data-spacing="Tight"] .summaryBill .row {
+  padding-block: 0.16em;
+}
+.invoice[data-spacing="Tight"] :is(.endBill, .footerBill) {
+  margin-top: 0.5em;
+  padding-top: 0.5em;
+}
+.invoice[data-spacing="Tight"] .seller {
+  margin-bottom: 0.25em;
+}
+.invoice[data-header="Reversed"]:not(.roll) .headBill {
+  display: flex;
 }

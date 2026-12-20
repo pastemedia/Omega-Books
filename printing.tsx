@@ -144,7 +144,24 @@ export function Designer({
   const p = v.design,
     k = v.kind === "KOT",
     roll = dimensions(p).thermal;
-  const edit = (patch) => set({ ...v, design: { ...p, ...patch } });
+  const [zoom, Z] = useState("Fit");
+  const draft = v.layoutDraft || {},
+    papers = draft[v.kind] || {};
+  const edit = (patch) => {
+    const design = { ...p, ...patch };
+    set({
+      ...v,
+      design,
+      layoutDraft: { ...draft, [v.kind]: { ...papers, [p.paper]: design } },
+    });
+  };
+  const pending = Object.values(draft).reduce(
+    (n: number, sizes) => n + Object.keys(sizes).length,
+    0,
+  ) as number;
+  const layoutFor = (paper) =>
+    papers[paper] || printOptions(settings, v.kind, paper);
+
   const active = printOptions(settings, v.kind, p.paper);
   const fields = [
     ["font", "Typeface", ["Inter", "Serif", "Mono"]],
@@ -163,6 +180,8 @@ export function Designer({
         : ["5", "7", "8", "9", "10", "12", "15", "18", "20"],
     ],
     ["color", "Accent", "color"],
+    ["spacing", "Row spacing", ["Standard", "Tight", "Airy"]],
+    ["monochrome", "Black & white", "checkbox"],
   ];
   const show = [
     ["logo", "Logo"],
@@ -192,7 +211,10 @@ export function Designer({
         <h3>{v.sample ? "Invoice designer" : v.no}</h3>
         <small>
           {owner
-            ? "Save defaults for this document and paper before switching."
+            ? (pending ? pending + " edited layouts · " : "") +
+              "Save all edits and use this paper by default for " +
+              v.kind +
+              "."
             : "Changes apply to this preview only."}
         </small>
         {v.sample && (
@@ -205,13 +227,9 @@ export function Designer({
         <Form
           v={p}
           set={(n) =>
-            set({
-              ...v,
-              design:
-                n.paper !== p.paper
-                  ? printOptions(settings, v.kind, n.paper)
-                  : n,
-            })
+            n.paper !== p.paper
+              ? set({ ...v, design: layoutFor(n.paper) })
+              : edit(n)
           }
           fields={[
             ["paper", "Paper", printPapers],
@@ -240,6 +258,84 @@ export function Designer({
         <details open>
           <summary>Typography & spacing</summary>
           <Form v={p} set={edit} fields={fields} />
+        </details>
+        <details>
+          <summary>Layout & labels</summary>
+          <Form
+            v={p}
+            set={edit}
+            fields={[
+              [
+                "header",
+                "Header layout",
+                ["Template", "Centered", ...(roll ? [] : ["Reversed"])],
+              ],
+              ["logoSize", "Logo size", ["Small", "Medium", "Large"]],
+              ...(!roll
+                ? [
+                    [
+                      "gridStyle",
+                      "Table rules",
+                      ["Template", "Grid", "Striped", "Plain"],
+                    ],
+                    ["itemLabel", "Item heading", "text", { maxLength: 18 }],
+                    ["qtyLabel", "Quantity heading", "text", { maxLength: 10 }],
+                    ...(!k
+                      ? [
+                          [
+                            "columnOrder",
+                            "Column order",
+                            ["Standard", "Quantity first", "Tax before rate"],
+                          ],
+                        ]
+                      : []),
+                  ]
+                : []),
+              ...(!k
+                ? [
+                    ["contact", "Show contact", "checkbox"],
+                    ["message", "Closing message", "text", { maxLength: 160 }],
+                  ]
+                : []),
+            ]}
+          />
+          <label>
+            Copy style from
+            <select
+              aria-label="Copy style from"
+              value=""
+              onChange={(e) => {
+                if (!e.target.value) return;
+                const {
+                  template,
+                  color,
+                  font,
+                  logoSize,
+                  spacing,
+                  monochrome,
+                  gridStyle,
+                  header,
+                } = layoutFor(e.target.value);
+                edit({
+                  template,
+                  color,
+                  font,
+                  logoSize,
+                  spacing,
+                  monochrome,
+                  gridStyle,
+                  header: roll && header === "Reversed" ? "Centered" : header,
+                });
+              }}
+            >
+              <option value="">Choose paper…</option>
+              {printPapers
+                .filter((n) => n !== p.paper)
+                .map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+            </select>
+          </label>
         </details>
         <details>
           <summary>Columns & sections</summary>
@@ -275,6 +371,13 @@ export function Designer({
               v={v.settings}
               set={(n) => set({ ...v, settings: n })}
               fields={[
+                ["tagline", "Business tagline", "text", { maxLength: 90 }],
+                [
+                  "printContact",
+                  "Phone, email or website",
+                  "text",
+                  { maxLength: 150 },
+                ],
                 ["terms", "Footer text"],
                 ["bank", "Bank details"],
                 ["upi", "UPI ID"],
@@ -328,7 +431,12 @@ export function Designer({
             set({
               ...v,
               design: active,
-              settings: v.sample ? settings : v.settings,
+              layoutDraft: {
+                ...draft,
+                [v.kind]: Object.fromEntries(
+                  Object.entries(papers).filter(([name]) => name !== p.paper),
+                ),
+              },
             })
           }
         >
@@ -342,6 +450,15 @@ export function Designer({
             {v.sample ? "Sample · " : ""}
             {p.paper} · {p.template}
           </b>
+          <select
+            aria-label="Preview zoom"
+            value={zoom}
+            onChange={(e) => Z(e.target.value)}
+          >
+            {["Fit", "75%", "100%", "125%", "150%"].map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+          </select>
           {owner && (
             <button onClick={save}>
               <Save />
@@ -357,7 +474,15 @@ export function Designer({
             Print · Ctrl P
           </button>
         </section>
-        <div className="canvas">
+        <div
+          className="canvas"
+          style={
+            {
+              "--previewZoom":
+                zoom === "Fit" ? undefined : parseInt(zoom) / 100,
+            } as React.CSSProperties
+          }
+        >
           <Invoice d={v} balance={balance} />
         </div>
       </div>
@@ -454,6 +579,18 @@ function Invoice({ d, balance }) {
     for (let i = cols.length - 1; i >= 0; i--)
       if (!keep.includes(cols[i][0])) cols.splice(i, 1);
   }
+  if (!k && p.columnOrder === "Quantity first") {
+    const index = cols.findIndex(([name]) => name === "Qty");
+    cols.splice(p.serial ? 1 : 0, 0, ...cols.splice(index, 1));
+  } else if (!k && p.columnOrder === "Tax before rate") {
+    const tax = cols.filter(([name]) => ["GST", "Tax"].includes(name));
+    for (const col of tax) cols.splice(cols.indexOf(col), 1);
+    cols.splice(
+      cols.findIndex(([name]) => name === "Rate"),
+      0,
+      ...tax,
+    );
+  }
   const dense = stacked || available < cols.length * 21;
   const color = /^#[\da-f]{6}$/i.test(p.color) ? p.color : "#1764c0";
   const font =
@@ -473,6 +610,11 @@ function Invoice({ d, balance }) {
   return (
     <div
       ref={ref}
+      data-header={p.header}
+      data-logo={p.logoSize}
+      data-spacing={p.spacing}
+      data-grid={p.gridStyle}
+      data-mono={!!p.monochrome}
       className={
         "invoice " +
         p.template.split(" ")[0] +
@@ -510,7 +652,9 @@ function Invoice({ d, balance }) {
             <h2>{s.name}</h2>
             {!k && (
               <>
+                {s.tagline && <b className="tagline">{s.tagline}</b>}
                 {s.address} {s.state}
+                {p.contact && s.printContact && <small>{s.printContact}</small>}
                 {s.gst && <small>GSTIN {s.gst}</small>}
               </>
             )}
@@ -625,7 +769,9 @@ function Invoice({ d, balance }) {
                       className={name === "Item" ? "itemName" : ""}
                       key={name}
                     >
-                      {name}
+                      {(name === "Item" && p.itemLabel?.trim()) ||
+                        (name === "Qty" && p.qtyLabel?.trim()) ||
+                        name}
                     </th>
                   ))}
                 </tr>
@@ -781,6 +927,7 @@ function Invoice({ d, balance }) {
         </p>
       )}
       {d.note && <p>{d.note}</p>}
+      {!k && p.message && <div className="closingMessage">{p.message}</div>}
       {!d.jobId && !k && p.terms && s.terms && (
         <div className="footerBill">{s.terms}</div>
       )}
