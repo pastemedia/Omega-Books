@@ -1,4 +1,14 @@
-# Omega Books 1.3 · offline Windows billing preview
+# Omega Books 1.4 · offline Windows billing preview
+
+## Phase 6 · Accounts and GST
+
+Back up your company before upgrading. Reopen the same data folder and compare balances with your previous records. The app builds ledger entries from saved transactions. It cannot infer missing opening balances.
+
+1. Open Accounts as an owner or manager. Select the financial year or date range. Review the trial balance and trace entries to source documents in the ledger. Check cash movements, profit and loss, and the balance sheet. Invoice age counts from issue date. Reconcile advances separately when comparing open invoices with net party balances.
+2. Resolve discrepancies before relying on totals. Owners can add accounts and record balanced journals for verified openings or adjustments. Check for amounts already posted from documents to avoid double counting. Reverse incorrect journals to preserve their history. Journals change ledger balances only. Correct quantities, invoice balances and GST register details in their source workflows.
+3. In GST, check the source register, HSN/SAC summary, supply details and supplier references. Compare purchases manually with GSTR-2B and record the review result and evidence. Matched purchases still require an eligibility review. Input tax in the books does not establish a credit entitlement.
+4. Compare GST control accounts with the registers. Export CSVs for review. GSTR-1 and GSTR-3B views are partial preparation worksheets based on book entries. They do not submit returns or calculate final liability.
+5. After reconciliation, the owner can close posting through a selected date. Drafts and kitchen tickets remain available. Reopen the period only for authorized corrections. Cashiers do not see Accounts or GST.
 
 ## Phase 5 · Invoice designer
 
@@ -23,7 +33,7 @@ Settle or review held orders before upgrading. Older orders lack kitchen change 
 
 ## Start here
 
-Run Omega-Books-1.3-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
+Run Omega-Books-1.4-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
 
 Try Orbit Electronics in Demo. Click the company name at the bottom left, choose Create new company, enter a unique name and owner credentials. Keep your password safe. Each company has a separate set of records within one local SQLite file. Anyone with access to the Windows profile may be able to read these files. Use a protected Windows account and encrypted disk. Demo is open to all users.
 
@@ -46,12 +56,12 @@ Try Orbit Electronics in Demo. Click the company name at the bottom left, choose
 
 ## Preview limits
 
-Use test data until Windows, printer, backup, security and statutory checks are complete. No GST filing, automated rate validation, IRN registration, signed QR or e-way bill generation. The optional external IRN flag only blocks sales to customers with a GSTIN. Check legal obligations independently. UPI QR encodes payment instructions only. Verify funds separately. No online sync, payroll or double-entry financial statements.
+Use test data until Windows, printer, backup, security and statutory checks are complete. No GST filing, automated rate validation, IRN registration, signed QR or e-way bill generation. The optional external IRN flag only blocks sales to customers with a GSTIN. Check legal obligations independently. UPI QR encodes payment instructions only. Verify funds separately. Financial statements are drafts for management review. No statutory certification, payroll or online sync.
 
 New Manufacturer and Restaurant companies start with the matching module enabled. Owners can enable both under Settings. Existing companies retain both by default. Batch, expiry and warehouse are item attributes, without lot or transfer ledgers. No separate wholesale price lists, equal-share splits or retrospective allocation of advances. Templates use structured controls and do not support drag-and-drop positioning. No native XLSX, 50,000-item performance guarantee or statutory certification. Records use transactional JSON snapshots per company in SQLite. Large datasets and many images may slow saving.
 
 ## Developer notes
 
-Use Node 24, npm ci, npm run build, npm run check and npm test. Start with Electron 41.5.0 pointing at app/. desktop.cjs runs an isolated Linux Electron test with the runtime in /tmp/e and an X display. test.cjs and print.test.cjs expect a static server on 127.0.0.1:8844 serving app/ and /usr/bin/chromium. PDF tests require Poppler. Browser mode uses disposable local storage for UI testing only.
+Use Node 24, npm ci, npm run build, npm run check and npm test. Start with Electron 41.5.0 pointing at app/. desktop.cjs runs an isolated Linux Electron test with the runtime in /tmp/e and an X display. test.cjs, accounts.test.cjs and print.test.cjs expect a static server on 127.0.0.1:8844 serving app/ and /usr/bin/chromium. PDF tests require Poppler. Browser mode uses disposable local storage for UI testing only.
 
 For Windows packaging, extract the official Electron 41.5.0 win32-x64 runtime to a clean directory, verify SHA256 80ca17147647872ddf2c5322e7aad198b67ab179954998eebc295316861ecd51, run node brand.mjs RUNTIME_DIRECTORY, then node manifest.mjs RUNTIME_DIRECTORY and makensis -DRUNTIME=RUNTIME_DIRECTORY setup.nsi on Linux with NSIS 3.11. The custom icon source is app/mark.svg. Microsoft Fluent Emoji illustrations and bundled dependency licenses are included in app/.

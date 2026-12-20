@@ -1,3 +1,4 @@
+import { openDate } from "./finance";
 export const date = (d = new Date()) =>
   new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 export const uid = () => crypto.randomUUID();
@@ -182,6 +183,7 @@ export function production(x, items) {
   };
 }
 export function post(db: any, x: any) {
+  if (x.kind !== "KOT") openDate(db, x.date);
   x = production(x, db.items);
   const t = calculate(x, db.settings),
     k = x.kind,
@@ -722,3 +724,4 @@ export function rupeeWords(amount: number) {
     " Only"
   );
 }
+export * from "./finance";

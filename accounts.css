@@ -1,0 +1,55 @@
+.finance .controls {
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.finance .controls .tabs {
+  align-items: end;
+  margin: 0;
+}
+.finance .controls input {
+  padding: 7px 9px;
+}
+.finance .tabs button {
+  padding: 9px 10px;
+}
+.finance .stats strong {
+  font-size: clamp(17px, 1.7vw, 27px);
+}
+.finance .reporthead {
+  margin: 18px 0 5px;
+}
+.finance .entryRow {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr auto;
+  gap: 12px;
+  align-items: end;
+  margin-bottom: 10px;
+}
+.finance .journalEditor {
+  border-color: var(--accent);
+}
+.finance .reverse {
+  display: inline-flex;
+  margin: 14px 8px 0 0;
+}
+.finance td {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.finance td:nth-child(2),
+.finance td:nth-child(4) {
+  white-space: normal;
+}
+.finance .stats button:last-child strong {
+  color: var(--accent);
+}
+.finance button.active {
+  border-color: var(--accent);
+}
+.finance .scroll {
+  max-height: 56vh;
+}
+.finance thead {
+  position: sticky;
+  top: 0;
+}

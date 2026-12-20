@@ -534,6 +534,17 @@ function Invoice({ d, balance }) {
           {d.table} {d.guests ? " · " + d.guests + " guests" : ""}
         </b>
       </div>
+      {!k && (d.place || d.vendorRef || d.sourceNo) && (
+        <small>
+          {[
+            d.place && "Place of supply " + d.place,
+            d.vendorRef && "Supplier ref " + d.vendorRef,
+            d.sourceNo && "Original invoice " + d.sourceNo,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </small>
+      )}
       {roll
         ? d.lines.map((l, i) => (
             <div className="receipt" key={i}>

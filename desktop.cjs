@@ -122,6 +122,9 @@ const { _electron } = require("playwright-core"),
     assert.equal(clerk.role, "Cashier");
     await assert.rejects(call("backup"));
     await assert.rejects(
+      call("finance", data.rev, { type: "lock", date: "2025-05-01" }),
+    );
+    await assert.rejects(
       call("save", { ...data, rev: data.rev + 1, items: [] }, "Inventory"),
     );
     await call("open", "Acme", "Owner", "secret77");
@@ -179,6 +182,39 @@ const { _electron } = require("playwright-core"),
     assert.equal((await call("log"))[0].action, "Restored");
     assert(fs.readdirSync(folder).some((name) => name.startsWith("daily-")));
     assert.equal(await call("location"), folder);
+    const operation = {
+      type: "journal",
+      date: "2026-04-01",
+      note: "Opening",
+      lines: [
+        { account: "Bank", amount: 100000 },
+        { account: "Capital", amount: -100000 },
+      ],
+    };
+    const journal = await call("finance", restored.rev, operation);
+    assert.equal(journal.finance.entries[0].user, "Owner");
+    await assert.rejects(call("finance", restored.rev, operation));
+    await assert.rejects(
+      call(
+        "save",
+        { ...journal, rev: journal.rev + 1, finance: {} },
+        "Settings",
+      ),
+    );
+    await call("backup");
+    await call("finance", journal.rev, {
+      type: "reverse",
+      no: "JV-00001",
+      date: "2026-04-02",
+      note: "Correction",
+    });
+    const after = await call("restore");
+    assert.equal(after.finance.entries.length, 1);
+    assert.equal(
+      (await call("open", "Acme", "Owner", "secret77")).data.finance.entries
+        .length,
+      1,
+    );
     console.log("Desktop OK", folder);
   } finally {
     await app.close();

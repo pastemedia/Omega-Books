@@ -21,14 +21,20 @@ var model_exports = {};
 __export(model_exports, {
   balances: () => balances,
   blank: () => blank,
+  books: () => books,
   calculate: () => calculate,
   cash: () => cash,
+  chart: () => chart,
   date: () => date,
   diningTable: () => diningTable,
+  financeAction: () => financeAction,
   fresh: () => fresh,
+  groups: () => groups,
+  gstWorking: () => gstWorking,
   guardTable: () => guardTable,
   kitchenChanges: () => kitchenChanges,
   money: () => money,
+  openDate: () => openDate,
   orderAction: () => orderAction,
   paise: () => paise,
   payable: () => payable,
@@ -41,12 +47,426 @@ __export(model_exports, {
   splitOrder: () => splitOrder,
   stockHistory: () => stockHistory,
   sum: () => sum,
+  taxKeys: () => taxKeys,
   tenderTotals: () => tenderTotals,
   types: () => types,
   uid: () => uid,
-  updateProfile: () => updateProfile
+  updateProfile: () => updateProfile,
+  validDay: () => validDay,
+  validateFinance: () => validateFinance,
+  voucher: () => voucher
 });
 module.exports = __toCommonJS(model_exports);
+
+// finance.ts
+var taxKeys = ["cgst", "sgst", "igst"];
+var groups = ["Assets", "Liabilities", "Equity", "Income", "Expenses"];
+var builtins = {
+  Assets: [
+    "Cash",
+    "Bank",
+    "UPI",
+    "Card",
+    "Receivables",
+    "Supplier advances",
+    "Inventory",
+    "Fixed assets",
+    ...taxKeys.map((k) => "Input " + k.toUpperCase())
+  ],
+  Liabilities: [
+    "Payables",
+    "Customer advances",
+    "Loans",
+    "Accrued expenses",
+    ...taxKeys.map((k) => "Output " + k.toUpperCase())
+  ],
+  Equity: ["Capital", "Drawings", "Opening reserves"],
+  Income: ["Sales", "Sales returns", "Other income"],
+  Expenses: [
+    "Cost of goods sold",
+    "Purchased services",
+    "Operating expenses",
+    "Inventory variance",
+    "Depreciation",
+    "Bank charges",
+    "Rent",
+    "Salaries"
+  ]
+};
+function chart(db) {
+  return new Map([
+    ...Object.entries(builtins).flatMap(
+      ([g, list]) => list.map((n) => [n, g])
+    ),
+    ...(db.finance?.accounts || []).map((a) => [a.name, a.group])
+  ]);
+}
+var total = (a, fn) => a.reduce((n, v) => n + fn(v), 0);
+var validDay = (d) => /^\d{4}-\d\d-\d\d$/.test(d) && Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d;
+function openDate(db, date2) {
+  if (!validDay(date2)) throw Error("Enter a valid posting date");
+  if (db.finance?.lock && date2 <= db.finance.lock)
+    throw Error("Books closed through " + db.finance.lock);
+}
+function validateEntry(lines, accounts) {
+  if (!Array.isArray(lines) || lines.length < 2 || lines.some(
+    (l) => !accounts.has(l.account) || !Number.isSafeInteger(l.amount) || !l.amount
+  ))
+    throw Error("Choose an account and enter one nonzero amount on each line");
+  if (new Set(lines.map((l) => l.account)).size < 2 || total(lines, (l) => l.amount) !== 0 || !Number.isSafeInteger(total(lines, (l) => Math.abs(l.amount))))
+    throw Error("Debits and credits must balance across accounts");
+}
+function financeAction(db, op, user, now = Date.now()) {
+  const f = { accounts: [], entries: [], reviews: {}, lock: "", ...db.finance };
+  const accounts = chart(db);
+  let audit = "";
+  if (op.type === "account") {
+    const name = op.name?.trim();
+    if (!name || !groups.includes(op.group) || [...accounts.keys()].some((n) => n.toLowerCase() === name.toLowerCase()))
+      throw Error("Enter a unique account name and group");
+    f.accounts = [...f.accounts, { name, group: op.group }];
+    audit = "New account \xB7 " + name;
+  } else if (op.type === "lock") {
+    if (op.date && !validDay(op.date)) throw Error("Invalid closing date");
+    f.lock = op.date || "";
+    audit = f.lock ? "Closed through " + f.lock : "Reopened books";
+  } else if (op.type === "review") {
+    const doc = db.docs.find(
+      (d) => d.id === op.id && ["Purchase", "Purchase return"].includes(d.kind)
+    );
+    if (!doc || !["Pending", "Matched", "Excluded"].includes(op.status))
+      throw Error("Choose a purchase and review status");
+    openDate(db, doc.date);
+    if (op.status !== "Pending" && !op.reference?.trim())
+      throw Error("Enter evidence or the reason for exclusion");
+    f.reviews = {
+      ...f.reviews,
+      [doc.id]: {
+        status: op.status,
+        reference: op.reference?.trim() || "",
+        user,
+        now
+      }
+    };
+    audit = "GST review \xB7 " + doc.no + " \xB7 " + op.status;
+  } else if (["journal", "reverse"].includes(op.type)) {
+    openDate(db, op.date);
+    const reversal = op.type === "reverse";
+    const original = reversal && f.entries.find((e) => e.no === op.no);
+    if (reversal && (!original || original.reverses || original.date > op.date || f.entries.some((e) => e.reverses === op.no)))
+      throw Error(
+        "Choose an unreversed journal and a date on or after the original"
+      );
+    if (!op.note?.trim()) throw Error("Enter a narration");
+    const lines = reversal ? original.lines.map((l) => ({ ...l, amount: -l.amount })) : op.lines.map(({ account, amount }) => ({ account, amount }));
+    validateEntry(lines, accounts);
+    const no = "JV-" + String(f.entries.length + 1).padStart(5, "0");
+    const entry = {
+      no,
+      date: op.date,
+      note: op.note.trim(),
+      user,
+      now,
+      lines,
+      reverses: reversal ? original.no : ""
+    };
+    f.entries = [...f.entries, entry];
+    audit = no + " \xB7 " + entry.note;
+  } else throw Error("Unsupported accounting action");
+  return { data: { ...db, finance: f, rev: db.rev + 1 }, audit };
+}
+function validateFinance(db) {
+  if (db.finance === void 0) return;
+  const f = db.finance;
+  if (!Array.isArray(f?.entries) || !Array.isArray(f.accounts) || !f.reviews || f.lock && !validDay(f.lock) || f.accounts.some((a) => !groups.includes(a.group) || !a.name))
+    throw Error("Invalid accounting backup");
+  const accounts = chart(db);
+  for (const e of f.entries) {
+    if (!validDay(e.date) || !e.no) throw Error("Invalid journal");
+    validateEntry(e.lines, accounts);
+  }
+}
+var saleKinds = ["Sale", "Sales return"];
+var purchaseKinds = ["Purchase", "Purchase return"];
+function voucher(d) {
+  const entries = [];
+  function put(account, amount) {
+    if (!Number.isSafeInteger(amount)) throw Error("Invalid amount in " + d.no);
+    if (amount) entries.push({ account, amount });
+  }
+  const sale = saleKinds.includes(d.kind), purchase = purchaseKinds.includes(d.kind), sign = d.kind.endsWith("return") ? -1 : 1;
+  function money2(dir) {
+    const split = Math.round(100 * (d.second || 0));
+    put(d.method, dir * (d.paid - split));
+    put(d.secondary || "UPI", dir * split);
+  }
+  if (sale || purchase) {
+    money2(sale ? sign : -sign);
+    put(
+      sale ? "Receivables" : "Payables",
+      (sale ? sign : -sign) * (d.total - d.paid)
+    );
+    for (const key of taxKeys)
+      put(
+        (sale ? "Output " : "Input ") + key.toUpperCase(),
+        (sale ? -sign : sign) * d[key]
+      );
+    if (sale) {
+      put(sign === 1 ? "Sales" : "Sales returns", -sign * d.net);
+      const cost = total(
+        d.lines,
+        (l) => l.service ? 0 : Math.round((l.cost || 0) * l.qty)
+      );
+      put("Cost of goods sold", sign * cost);
+      put("Inventory", -sign * cost);
+    } else {
+      const services = total(d.lines, (l) => l.service ? l.net : 0);
+      put("Inventory", sign * (d.net - services));
+      put("Purchased services", sign * services);
+    }
+  } else if (["Receipt", "Supplier payment"].includes(d.kind)) {
+    const receipt = d.kind === "Receipt", dir = receipt ? 1 : -1;
+    money2(dir);
+    const matched = d.allocations ? total(d.allocations, (l) => l.amount) : d.total;
+    put(receipt ? "Receivables" : "Payables", -dir * matched);
+    put(
+      receipt ? "Customer advances" : "Supplier advances",
+      -dir * (d.total - matched)
+    );
+  } else if (d.kind === "Expense") {
+    money2(-1);
+    put("Operating expenses", d.total);
+  } else if (d.kind === "Adjustment") {
+    const change = total(
+      d.lines,
+      (l) => l.service ? 0 : Math.round((l.cost || 0) * l.qty)
+    ) * (d.reduce ? -1 : 1);
+    put("Inventory", change);
+    put("Inventory variance", -change);
+  }
+  if (total(entries, (l) => l.amount) !== 0)
+    throw Error("Unbalanced document " + d.no);
+  return entries;
+}
+function books(db, from = "", to = "") {
+  const accounts = chart(db), ledger = [], issues = [];
+  const rows = new Map(
+    [...accounts].map(([account, group2]) => [
+      account,
+      { account, group: group2, opening: 0, dr: 0, cr: 0, closing: 0 }
+    ])
+  );
+  function add(source, lines) {
+    for (const line of lines) {
+      const row = rows.get(line.account);
+      if (!row) throw Error("Unknown account on " + source.no);
+      if (from && source.date < from) row.opening += line.amount;
+      else {
+        if (line.amount > 0) row.dr += line.amount;
+        else row.cr -= line.amount;
+        ledger.push({ ...source, ...line });
+      }
+      row.closing += line.amount;
+    }
+  }
+  const docs = db.docs.filter((d) => !to || d.date <= to);
+  for (const d of docs) {
+    try {
+      const lines = voucher(d);
+      if (lines.some((l) => !accounts.has(l.account)))
+        throw Error("Unknown payment method");
+      add(
+        {
+          date: d.date,
+          time: d.time,
+          no: d.no,
+          kind: d.kind,
+          detail: d.person?.name || d.expenseCategory || d.note || "",
+          id: d.id
+        },
+        lines
+      );
+      if (["Receipt", "Supplier payment"].includes(d.kind) && !d.allocations)
+        issues.push([
+          d.no,
+          "Legacy payment without allocation. Check control balance."
+        ]);
+      if (saleKinds.includes(d.kind) && d.lines.some((l) => !l.service && !l.cost))
+        issues.push([d.no, "Zero or missing stock cost. Check gross margin."]);
+    } catch (e) {
+      issues.push([d.no, "Excluded \xB7 " + e.message]);
+    }
+  }
+  for (const j of db.finance?.entries || []) {
+    if (to && j.date > to) continue;
+    add(
+      {
+        date: j.date,
+        time: j.now,
+        no: j.no,
+        kind: j.reverses ? "Reversal" : "Journal",
+        detail: (j.reverses ? j.reverses + " \xB7 " : "") + j.note
+      },
+      j.lines
+    );
+  }
+  ledger.sort((a, b) => a.date.localeCompare(b.date) || a.time - b.time);
+  const trial = [...rows.values()].filter((r) => r.opening || r.dr || r.cr);
+  const group = (g, fn) => total(
+    trial.filter((r) => r.group === g),
+    fn
+  );
+  const period = (r) => r.dr - r.cr, close = (r) => r.closing;
+  const income = 0 - group("Income", period), expenses = group("Expenses", period), profit = income - expenses;
+  const prior = 0 - group("Income", (r) => r.opening) - group("Expenses", (r) => r.opening);
+  const assets = group("Assets", close), liabilities = 0 - group("Liabilities", close), equity = 0 - group("Equity", close) + profit + prior;
+  const dr = total(trial, (r) => r.dr), cr = total(trial, (r) => r.cr);
+  const stock = total(
+    db.items,
+    (i) => i.service ? 0 : Math.round(i.stock * i.cost)
+  );
+  const gap = docs.length === db.docs.length ? stock - rows.get("Inventory").closing : null;
+  if (gap)
+    issues.push([
+      "Inventory",
+      "Stock value differs from the ledger. Verify opening balances, manual edits and cost rounding."
+    ]);
+  for (const name of ["Cash", "Receivables", "Payables"])
+    if (rows.get(name).closing * (name === "Payables" ? -1 : 1) < 0)
+      issues.push([
+        name,
+        "Unexpected balance direction. Check opening entries, credits and settlements."
+      ]);
+  return {
+    trial,
+    rows,
+    ledger,
+    issues,
+    dr,
+    cr,
+    income,
+    expenses,
+    profit,
+    prior,
+    assets,
+    liabilities,
+    equity,
+    gap,
+    stock
+  };
+}
+function gstWorking(db, from = "", to = "") {
+  const docs = db.docs.filter(
+    (d) => [...saleKinds, ...purchaseKinds].includes(d.kind) && (!from || d.date >= from) && (!to || d.date <= to)
+  );
+  const outward = [], supplies = /* @__PURE__ */ new Map(), sources = /* @__PURE__ */ new Map();
+  const summary = /* @__PURE__ */ new Map(), hsn = /* @__PURE__ */ new Map(), issues = [], checks = [];
+  const amounts = { out: [0, 0, 0], input: [0, 0, 0], matched: [0, 0, 0] };
+  for (const d of docs) {
+    const sale = saleKinds.includes(d.kind), side = sale ? "Outward" : "Inward", sign = d.kind.endsWith("return") ? -1 : 1;
+    const gst = d.person?.gst?.trim() || "", review = db.finance?.reviews?.[d.id] || { status: "Pending" };
+    const segment = sale ? gst ? "B2B" : "B2C" : review.status;
+    const scope = d.inter ? "Interstate" : "Intrastate";
+    const key = [side, segment, scope, d.kind].join("|");
+    if (!summary.has(key))
+      summary.set(key, [side, segment, scope, d.kind, 0, 0, 0, 0, 0, 0]);
+    const row = summary.get(key);
+    row[4]++;
+    row[5] += sign * d.net;
+    row[9] += sign * d.total;
+    taxKeys.forEach((k, i) => {
+      row[6 + i] += sign * d[k];
+      amounts[sale ? "out" : "input"][i] += sign * d[k];
+      if (!sale && review.status === "Matched")
+        amounts.matched[i] += sign * d[k];
+    });
+    if (!sale) checks.push({ d, review });
+    const flag = (msg) => issues.push([d.no, d.date, msg]);
+    if (!gst && !sale) flag("Missing supplier GSTIN");
+    if (!d.place?.trim()) flag("Place of supply missing");
+    if (!sale && !d.vendorRef?.trim()) flag("Supplier reference missing");
+    if (!sale && d.vendorRef?.trim() && (gst || d.party)) {
+      const ref = JSON.stringify([
+        gst || d.party,
+        d.vendorRef.trim().toUpperCase(),
+        d.kind
+      ]);
+      if (sources.has(ref))
+        flag("Possible duplicate supplier reference \xB7 " + sources.get(ref));
+      else sources.set(ref, d.no);
+    }
+    if (d.kind.endsWith("return") && !d.sourceNo)
+      flag("Verify original invoice for return");
+    if (!d.tax && d.settings.tax === "Regular")
+      flag("Classify nil, exempt or zero-rated supply manually");
+    const regular = d.settings.tax === "Regular";
+    const category = regular ? sale ? d.tax ? "Outward with GST" : "Outward without GST \xB7 review" : "Purchases \xB7 " + review.status : side + " \xB7 other scheme";
+    if (!supplies.has(category))
+      supplies.set(category, [category, 0, 0, 0, 0, 0, 0]);
+    const section = supplies.get(category);
+    for (const [i, k] of ["net", ...taxKeys, "tax", "total"].entries())
+      section[i + 1] += sign * d[k];
+    if (sale) {
+      const rates = /* @__PURE__ */ new Map();
+      for (const l of d.lines) {
+        if (!rates.has(l.rate)) rates.set(l.rate, [0, 0]);
+        const r = rates.get(l.rate);
+        r[0] += l.net;
+        r[1] += l.tax;
+      }
+      let taxSoFar = 0, centralSoFar = 0;
+      for (const [rate, [net, tax]] of rates) {
+        taxSoFar += tax;
+        const central = d.inter ? 0 : Math.floor(taxSoFar / 2) - centralSoFar;
+        centralSoFar += central;
+        outward.push([
+          d.date,
+          d.no,
+          d.kind,
+          d.sourceNo || "",
+          regular ? segment : "Other scheme",
+          gst,
+          d.place || "Review",
+          scope,
+          rate,
+          sign * net,
+          sign * central,
+          d.inter ? 0 : sign * (tax - central),
+          d.inter ? sign * tax : 0,
+          sign * (net + tax)
+        ]);
+      }
+    }
+    if (gst && !/^\d{2}[A-Z0-9]{13}$/.test(gst)) flag("Review GSTIN format");
+    if (!d.settings.gst && d.tax) flag("Seller GSTIN missing");
+    if (d.lines.some((l) => !l.hsn)) flag("Missing HSN / SAC");
+    if (d.inter && (d.cgst || d.sgst) || !d.inter && d.igst || d.tax !== d.cgst + d.sgst + d.igst || d.total !== d.net + d.tax || total(d.lines, (l) => l.tax) !== d.tax || total(d.lines, (l) => l.net) !== d.net)
+      flag("Check tax split or document totals");
+    if (d.settings.tax !== "Regular")
+      flag("Separate non-regular scheme before filing");
+    for (const l of d.lines) {
+      const fields = [side, l.hsn || "Unclassified", l.unit || "", l.rate];
+      const id = JSON.stringify(fields);
+      if (!hsn.has(id)) hsn.set(id, [...fields, 0, 0, 0]);
+      const r = hsn.get(id);
+      r[4] = Math.round((r[4] + sign * l.qty) * 1e3) / 1e3;
+      r[5] += sign * l.net;
+      r[6] += sign * l.tax;
+    }
+  }
+  return {
+    docs,
+    outward,
+    supplies: [...supplies.values()],
+    summary: [...summary.values()],
+    hsn: [...hsn.values()],
+    issues,
+    checks,
+    amounts
+  };
+}
+
+// model.ts
 var date = (d = /* @__PURE__ */ new Date()) => new Date(+d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 var uid = () => crypto.randomUUID();
 var money = (v) => "\u20B9" + (v / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
@@ -105,14 +525,14 @@ function calculate(x, s) {
     const base = gross - part, tax2 = Math.round(base * r / (s.inclusive ? 100 + r : 100)), net2 = base - (s.inclusive ? tax2 : 0);
     return { ...l, net: net2, tax: tax2, part, rate: r };
   });
-  const tax = sum(lines, (l) => l.tax), net = sum(lines, (l) => l.net), total = cash.includes(x.kind) ? paise(x.amount) : net + tax;
-  if (!Number.isSafeInteger(total) || total < 0) throw Error("Invalid amount");
+  const tax = sum(lines, (l) => l.tax), net = sum(lines, (l) => l.net), total2 = cash.includes(x.kind) ? paise(x.amount) : net + tax;
+  if (!Number.isSafeInteger(total2) || total2 < 0) throw Error("Invalid amount");
   return {
     subtotal,
     lines,
     tax,
     net,
-    total,
+    total: total2,
     cgst: x.inter ? 0 : Math.floor(tax / 2),
     sgst: x.inter ? 0 : Math.ceil(tax / 2),
     igst: x.inter ? tax : 0
@@ -133,19 +553,19 @@ function payable(docs, due, x) {
     (d) => d.kind === kind && d.party === x.party && d.date <= x.date && (due.get(d.id) || 0) > 0
   ).reverse().sort((a, b) => a.date.localeCompare(b.date));
 }
-function allocate(docs, x, total) {
+function allocate(docs, x, total2) {
   const result = [];
   if (!["Receipt", "Supplier payment"].includes(x.kind) || x.target === "advance")
     return result;
   const due = balances(docs);
   for (const d of payable(docs, due, x)) {
     if (x.target && x.target !== d.id) continue;
-    const amount = Math.min(total, due.get(d.id));
+    const amount = Math.min(total2, due.get(d.id));
     result.push({ id: d.id, no: d.no, amount });
-    total -= amount;
-    if (!total) break;
+    total2 -= amount;
+    if (!total2) break;
   }
-  if (total && x.target)
+  if (total2 && x.target)
     throw Error("Check the party, invoice date and open balance");
   return result;
 }
@@ -201,6 +621,7 @@ function production(x, items) {
   };
 }
 function post(db, x) {
+  if (x.kind !== "KOT") openDate(db, x.date);
   x = production(x, db.items);
   const t = calculate(x, db.settings), k = x.kind, items = db.items.map((i) => ({ ...i })), person = db.parties.find((p) => p.id === x.party);
   if (db.docs.some((d) => d.id === x.id)) throw Error("Already posted");
@@ -469,9 +890,9 @@ function splitOrder(db, x, counts) {
   if (!selected.length || !rest.length)
     throw Error("Choose part of the order and leave at least one item");
   const gross = (lines) => sum(lines, (l) => Math.round(l.qty * l.price));
-  const total = gross(selected) + gross(rest);
+  const total2 = gross(selected) + gross(rest);
   const discount = paise(x.discount);
-  const share = total ? Math.round(discount * gross(selected) / total) : 0;
+  const share = total2 ? Math.round(discount * gross(selected) / total2) : 0;
   const bill = {
     ...x,
     lines: selected,
@@ -666,14 +1087,20 @@ function rupeeWords(amount) {
 0 && (module.exports = {
   balances,
   blank,
+  books,
   calculate,
   cash,
+  chart,
   date,
   diningTable,
+  financeAction,
   fresh,
+  groups,
+  gstWorking,
   guardTable,
   kitchenChanges,
   money,
+  openDate,
   orderAction,
   paise,
   payable,
@@ -686,8 +1113,12 @@ function rupeeWords(amount) {
   splitOrder,
   stockHistory,
   sum,
+  taxKeys,
   tenderTotals,
   types,
   uid,
-  updateProfile
+  updateProfile,
+  validDay,
+  validateFinance,
+  voucher
 });

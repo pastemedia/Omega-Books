@@ -1,3 +1,5 @@
+import { Accounts } from "./accounts";
+import { financeAction } from "./finance";
 import Papa from "papaparse";
 import React, { useState as state, useEffect as effect } from "react";
 import { createRoot } from "react-dom/client";
@@ -46,6 +48,7 @@ const icons: any = {
   Manufacturing: I.Factory,
   Restaurant: I.Utensils,
   Reports: I.ChartNoAxesCombined,
+  Accounts: I.BookOpen,
   GST: I.Landmark,
   Settings: I.Settings,
 };
@@ -212,13 +215,14 @@ function csv(rows) {
           rows
             .map((r) =>
               r
-                .map(
-                  (v) =>
-                    '"' +
-                    String(v ?? "")
-                      .replace(/^[=+@-]/, "'$&")
-                      .replaceAll('"', '""') +
-                    '"',
+                .map((v) =>
+                  typeof v === "number"
+                    ? String(v)
+                    : '"' +
+                      String(v ?? "")
+                        .replace(/^[=+@-]/, "'$&")
+                        .replaceAll('"', '""') +
+                      '"',
                 )
                 .join(","),
             )
@@ -340,6 +344,24 @@ function App() {
       else await open();
     });
   }, []);
+  async function applyFinance(op) {
+    if (!owner || busy.current) return false;
+    busy.current = true;
+    try {
+      const next = desk
+        ? await desk("finance", db.rev, op)
+        : financeAction(db, op, username || "Demo").data;
+      if (!desk) localStorage.books = JSON.stringify(next);
+      D(next);
+      flash("Accounting record saved");
+      return true;
+    } catch (e) {
+      flash(e);
+      return false;
+    } finally {
+      busy.current = false;
+    }
+  }
   async function save(next, action, after = () => B("")) {
     if (busy.current) return;
     busy.current = true;
@@ -368,7 +390,14 @@ function App() {
       (p === "Manufacturing" && s.manufacturing === false) ||
       (p === "Restaurant" && s.restaurant === false) ||
       (role === "Cashier" &&
-        ["Manufacturing", "Expenses", "Purchases", "Payments"].includes(p))
+        [
+          "Manufacturing",
+          "Expenses",
+          "Purchases",
+          "Payments",
+          "Accounts",
+          "GST",
+        ].includes(p))
     );
   const allowedKind = (k) =>
     !(
@@ -377,12 +406,16 @@ function App() {
       (role === "Cashier" && !["Sale", "Quotation", "KOT"].includes(k))
     );
   const focus = (id) => {
-    const initial=document.activeElement
-    requestAnimationFrame(()=>{
-      if(document.activeElement!==initial&&document.activeElement!==document.body)return
+    const initial = document.activeElement;
+    requestAnimationFrame(() => {
+      if (
+        document.activeElement !== initial &&
+        document.activeElement !== document.body
+      )
+        return;
       $(id)?.focus();
-      ($(id) as any)?.select?.()
-    })
+      ($(id) as any)?.select?.();
+    });
   };
   function modal(name, obj: any = {}) {
     V(obj);
@@ -785,7 +818,14 @@ function App() {
     "Ctrl+n": ["New", () => create()],
     "Ctrl+s": [
       "Save",
-      () => popup==="Print preview"?(owner&&designDefaults()):popup?$("dialog #submit")?.click():page === pos ? hold() : $("form #submit")?.click(),
+      () =>
+        popup === "Print preview"
+          ? owner && designDefaults()
+          : popup
+            ? $("dialog #submit")?.click()
+            : page === pos
+              ? hold()
+              : $("form #submit")?.click(),
     ],
     "Ctrl+p": [
       "Print",
@@ -803,6 +843,7 @@ function App() {
             lines: d.lines,
             discount: d.discount,
             note: d.note,
+            place: d.place,
             inter: d.inter,
             amount: d.amount,
           });
@@ -925,7 +966,7 @@ function App() {
     if (popup) {
       let d = document.querySelector("dialog");
       d?.showModal();
-      if(popup==="Print preview")$("dialog select")?.focus()
+      if (popup === "Print preview") $("dialog select")?.focus();
       else $("dialog input:not([type=checkbox]),dialog .result")?.focus();
     }
   }, [popup]);
@@ -944,6 +985,7 @@ function App() {
     Restaurant: ["KOT"],
   };
   function create() {
+    if (page === "Accounts" && owner) return $("#newJournal")?.click();
     if (page === "Restaurant") start("Sale", "Takeaway");
     else if (page === "Inventory") editItem();
     else if (page === "Parties") editParty();
@@ -1590,6 +1632,24 @@ function App() {
                       ? [["guests", "Guests", "number", { min: 1, step: 1 }]]
                       : []),
                     ["inter", "Interstate", "checkbox"],
+                    ...([
+                      "Sale",
+                      "Sales return",
+                      "Purchase",
+                      "Purchase return",
+                      "Quotation",
+                      "Proforma",
+                      "Purchase order",
+                      "Delivery challan",
+                    ].includes(x.kind)
+                      ? [["place", "Place of supply"]]
+                      : []),
+                    ...(x.kind === "Purchase" || x.kind === "Purchase return"
+                      ? [["vendorRef", "Supplier reference"]]
+                      : []),
+                    ...(x.kind.endsWith("return")
+                      ? [["sourceNo", "Original invoice no."]]
+                      : []),
                   ]
                 : []),
               ["note", "Notes"],
@@ -1748,14 +1808,7 @@ function App() {
     );
   }
   function reports() {
-    let a =
-      page === "GST"
-        ? records.filter((d) =>
-            ["Sale", "Purchase", "Sales return", "Purchase return"].includes(
-              d.kind,
-            ),
-          )
-        : records;
+    const a = records;
     let net = (k) =>
       sum(
         a.filter((d) => d.kind === k),
@@ -1863,50 +1916,13 @@ function App() {
                 a,
                 (d) =>
                   (d.kind === "Sale" ? 1 : d.kind === "Sales return" ? -1 : 0) *
-                  (d.net - sum(d.lines, (l) => Math.round(l.cost * l.qty))),
+                  (d.net -
+                    sum(d.lines, (l) =>
+                      l.service ? 0 : Math.round((l.cost || 0) * l.qty),
+                    )),
               ),
             )}
           </p>
-        )}
-        {page === "GST" && (
-          <>
-            <p>Preparation only · Verify before filing</p>
-            <Table
-              heads={["Type", "Taxable", "CGST", "SGST", "IGST"]}
-              rows={["Sale", "Sales return", "Purchase", "Purchase return"].map(
-                (k) => [
-                  k,
-                  ...["net", "cgst", "sgst", "igst"].map((key) =>
-                    M(
-                      sum(
-                        a.filter((d) => d.kind === k),
-                        (d) => d[key],
-                      ),
-                    ),
-                  ),
-                ],
-              )}
-            />
-            <button
-              onClick={() =>
-                csv([
-                  ["Type", "Document", "HSN/SAC", "Rate", "Net", "GST"],
-                  ...a.flatMap((d) =>
-                    d.lines.map((l) => [
-                      d.kind,
-                      d.no,
-                      l.hsn,
-                      l.rate,
-                      l.net / 100,
-                      l.tax / 100,
-                    ]),
-                  ),
-                ])
-              }
-            >
-              HSN/SAC export
-            </button>
-          </>
         )}
         {table(a)}
       </article>
@@ -2448,7 +2464,11 @@ function App() {
             "Purchase",
             "Purchase order",
             "Sales return",
-            "Purchase return","Receipt","Supplier payment","Expense","Adjustment",
+            "Purchase return",
+            "Receipt",
+            "Supplier payment",
+            "Expense",
+            "Adjustment",
             "KOT",
           ]}
           changeKind={(kind) =>
@@ -2504,6 +2524,7 @@ function App() {
                         inter: v.inter,
                         discount: v.discount,
                         note: "From " + v.no,
+                        place: v.place,
                       });
                       go(pos);
                     }}
@@ -2812,16 +2833,18 @@ function App() {
               <button title="Keyboard shortcuts" onClick={keys.F1[1]}>
                 <I.Keyboard />
               </button>
-              <button className="primary" onClick={create}>
-                <I.Plus />
-                {page === "Inventory"
-                  ? "New item"
-                  : page === "Parties"
-                    ? "New party"
-                    : page === "Restaurant"
-                      ? "New takeaway"
-                      : "New " + (map[page]?.[0] || "invoice").toLowerCase()}
-              </button>
+              {!(page === "Accounts" && owner) && (
+                <button className="primary" onClick={create}>
+                  <I.Plus />
+                  {page === "Inventory"
+                    ? "New item"
+                    : page === "Parties"
+                      ? "New party"
+                      : page === "Restaurant"
+                        ? "New takeaway"
+                        : "New " + (map[page]?.[0] || "invoice").toLowerCase()}
+                </button>
+              )}
             </header>
             <main key={page}>
               <div className="row title">
@@ -2836,7 +2859,19 @@ function App() {
                   })}
                 </span>
               </div>
-              {page === "Overview" ? (
+              {["Accounts", "GST"].includes(page) ? (
+                <Accounts
+                  key={page}
+                  db={db}
+                  gst={page === "GST"}
+                  owner={owner}
+                  apply={applyFinance}
+                  preview={preview}
+                  Table={Table}
+                  csv={csv}
+                  flash={flash}
+                />
+              ) : page === "Overview" ? (
                 overview()
               ) : page === pos ? (
                 checkout()

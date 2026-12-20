@@ -1,4 +1,12 @@
-const { post, types, orderAction, guardTable } = require("./logic.cjs");
+const {
+  post,
+  types,
+  orderAction,
+  guardTable,
+  financeAction,
+  validateFinance,
+  voucher,
+} = require("./logic.cjs");
 const { app, BrowserWindow, ipcMain, dialog } = require("electron"),
   fs = require("fs"),
   path = require("path"),
@@ -184,6 +192,22 @@ else
         return { data: get(), role, user };
       }
       if (!role) throw Error("Sign in");
+      if (m === "finance") {
+        if (role !== "Owner") throw Error("Owner only");
+        const old = get();
+        if (old.rev !== a)
+          throw Error("Reopen the company to refresh accounts");
+        const { data, audit } = financeAction(old, b, user);
+        daily();
+        transaction(() => {
+          db.prepare("update books set data=? where id=?").run(
+            JSON.stringify(data),
+            id,
+          );
+          log(audit);
+        });
+        return data;
+      }
       if (m === "order") {
         const old = get();
         if (old.rev !== a)
@@ -229,6 +253,8 @@ else
         )
           throw Error("Owner only");
         const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+        if (!same(old.finance, a.finance))
+          throw Error("Use accounting actions to update the ledger");
         if (
           role === "Cashier" &&
           !["Sale", "Hold", "Quotation", "KOT"].includes(b)
@@ -244,6 +270,7 @@ else
           if (doc.kind !== b || !same(a.docs.slice(1), old.docs))
             throw Error("History cannot be edited");
           if (b === "Sale") guardTable(old, doc);
+          voucher(doc);
           const checked = post(old, { ...doc, paid: doc.paid / 100 });
           if (
             !same(checked.items, a.items) ||
@@ -430,6 +457,7 @@ else
         })?.[0];
         if (!file) return;
         const x = JSON.parse(fs.readFileSync(file, "utf8"));
+        validateFinance(x);
         if (
           !x.settings?.name ||
           !["items", "docs", "parties", "held"].every((k) =>
