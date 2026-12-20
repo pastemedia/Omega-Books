@@ -1,4 +1,14 @@
-# Omega Books 2.1 · offline Windows billing preview
+# Omega Books 2.2 · offline Windows billing preview
+
+## Phase 14 · Banking
+
+Back up the company before upgrading. Sign in as Owner and open Banking. All activity stays offline. There is no live bank connection or money transmission.
+
+- **Bank accounts** retains Bank for existing entries. Add a unique account name for each additional bank and choose it when recording bank payments. Post opening balances through Accounts.
+- **Import CSV** accepts UTF-8 files up to 5 MB and 20,000 rows. Use Date, Description, Reference, Debit and Credit, or replace Debit and Credit with signed Amount (positive for deposits). Use DD/MM/YYYY or YYYY-MM-DD and up to two decimal places. Check the selected account and preview before importing. The importer skips existing occurrences with the same date, amount, reference and description. It retains additional repeated occurrences. Keep original statements separately. Imports are append-only and never post vouchers.
+- **Reconcile** shows the expected statement balance as the book balance plus unmatched statement amounts less unmatched book amounts. Use the same cutoff for the statement closing balance. Select a statement row and a same-direction book entry with Enter or click. Reduce the amount for a partial allocation and repeat for grouped deposits. Undo releases the allocation. Closed dates block matching and undo. Record missing fees and interest separately. Review every open item and export the reconciliation before closing.
+- **Cheques** tracks received and issued cheques. Resolve a pending cheque once. Clearance posts a receipt or supplier payment on the resolution date, allocated oldest first or as an advance. Bounced and cancelled cheques require a reason and leave balances unchanged.
+- **Transfers** records balanced internal journals. Cash transfers during an open shift also update the assigned drawer. **Cash flow** consolidates cash, UPI, cards and bank movements by document for the selected dates. Internal transfers cancel out. This operational report includes settlement accounts and does not classify statutory cash flows.
 
 ## Phase 13 · Sales orders and collections
 
@@ -107,7 +117,7 @@ Settle or review held orders before upgrading. Older orders lack kitchen change 
 
 ## Start here
 
-Run Omega-Books-2.1-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
+Run Omega-Books-2.2-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
 
 Try Orbit Electronics in Demo. Click the company name at the bottom left, choose Create new company, enter a unique name and owner credentials. Keep your password safe. Each company has a separate set of records within one local SQLite file. Anyone with access to the Windows profile may be able to read these files. Use a protected Windows account and encrypted disk. Demo is open to all users.
 
@@ -136,6 +146,6 @@ New Manufacturer and Restaurant companies start with the matching module enabled
 
 ## Developer notes
 
-Use Node 24, npm ci, npm run build, npm run check and npm test. Start with Electron 41.5.0 pointing at app/. desktop.cjs runs an isolated Linux Electron test with the runtime in /tmp/e and an X display. test.cjs, fulfilment.test.cjs, jobs.test.cjs, buying.test.cjs, rewards.test.cjs, drawer.test.cjs, tracking.test.cjs, warehouse.test.cjs, accounts.test.cjs and print.test.cjs expect a static server on 127.0.0.1:8844 serving app/ and /usr/bin/chromium. PDF tests require Poppler. Browser mode uses disposable local storage for UI testing only.
+Use Node 24, npm ci, npm run build, npm run check and npm test. Start with Electron 41.5.0 pointing at app/. desktop.cjs runs an isolated Linux Electron test with the runtime in /tmp/e and an X display. test.cjs, banking.test.cjs, fulfilment.test.cjs, jobs.test.cjs, buying.test.cjs, rewards.test.cjs, drawer.test.cjs, tracking.test.cjs, warehouse.test.cjs, accounts.test.cjs and print.test.cjs expect a static server on 127.0.0.1:8844 serving app/ and /usr/bin/chromium. PDF tests require Poppler. Browser mode uses disposable local storage for UI testing only.
 
 For Windows packaging, extract the official Electron 41.5.0 win32-x64 runtime to a clean directory, verify SHA256 80ca17147647872ddf2c5322e7aad198b67ab179954998eebc295316861ecd51, run node brand.mjs RUNTIME_DIRECTORY, then node manifest.mjs RUNTIME_DIRECTORY and makensis -DRUNTIME=RUNTIME_DIRECTORY setup.nsi on Linux with NSIS 3.11. The custom icon source is app/mark.svg. Microsoft Fluent Emoji illustrations and bundled dependency licenses are included in app/.

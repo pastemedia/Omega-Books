@@ -586,3 +586,81 @@ test("advance allocation is noncash, date checked and limited to same customer a
   assert.throws(() => service(full, op));
   assert.equal(advanceLeft(full.docs, original), 6400);
 });
+
+const bankLogic = require("./app/logic.cjs");
+const runBank = (db, action, op) =>
+  bankLogic.bankAction(
+    db,
+    { account: "Bank", action, date: "2025-03-01", ...op },
+    "Owner",
+  ).data;
+test("Bank CSV, duplicates, partial allocation, closed books and undo", () => {
+  const raw =
+    "Date,Description,Reference,Debit,Credit\n01/03/2025,Deposit,0001,,500.01\n02/03/2025,Fee,0002,15,";
+  let db = runBank(company(), "transfer", {
+    from: "UPI",
+    to: "Bank",
+    amount: 50001,
+    note: "Deposit",
+  });
+  db = runBank(db, "import", { raw, file: "a.csv" });
+  assert.throws(() => runBank(db, "import", { raw }), /already/);
+  assert.throws(() => bankLogic.parseStatement(raw.replace("01/03", "31/02")));
+  const report = () => bankLogic.bankReport(db, "Bank");
+  const op = {
+    row: report().statement[0].id,
+    entry: report().ledger[0].id,
+    amount: 30000,
+  };
+  assert.throws(() =>
+    runBank(db, "match", { ...op, row: report().statement[1].id, amount: 100 }),
+  );
+  db = runBank(db, "match", op);
+  assert.equal(report().bookOpen, 20001);
+  assert.equal(report().bankOpen, 18501);
+  assert.throws(() => runBank(db, "match", op));
+  const id = report().matches[0].id;
+  assert.throws(
+    () =>
+      runBank(
+        financeAction(db, { type: "lock", date: "2025-03-01" }, "Owner").data,
+        "undo",
+        { id },
+      ),
+    /closed/,
+  );
+  db = runBank(db, "undo", { id });
+  assert.equal(report().bookOpen, 50001);
+  validateFinance(db);
+  assert.equal(bankLogic.cashFlow(db).inflow, 0);
+});
+test("Cheques affect named accounts only on clearance", () => {
+  let db = runBank(company(), "account", { name: "Current" });
+  const op = {
+    account: "Current",
+    direction: "Received",
+    party: "p",
+    number: "001",
+    amount: 90025,
+  };
+  db = runBank(db, "cheque", op);
+  assert.throws(() => runBank(db, "cheque", op));
+  assert.equal(db.docs.length, 0);
+  const clear = {
+    account: "Current",
+    id: db.finance.banking.cheques[0].id,
+    status: "Cleared",
+  };
+  db = runBank(db, "resolve", clear);
+  assert.throws(() => runBank(db, "resolve", clear));
+  assert.equal(bankLogic.bankReport(db, "Current").closing, 90025);
+  assert.equal(bankLogic.cashFlow(db, "2025-03-02").opening, 90025);
+  db = runBank(db, "cheque", { ...op, number: "002", direction: "Issued" });
+  db = runBank(db, "resolve", {
+    ...clear,
+    id: db.finance.banking.cheques[0].id,
+    status: "Bounced",
+    note: "Returned",
+  });
+  assert.equal(db.docs.length, 1);
+});

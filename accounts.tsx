@@ -1,3 +1,4 @@
+import { liquid } from "./banking";
 import React, { useState, useMemo } from "react";
 import {
   Download,
@@ -548,7 +549,7 @@ export function Accounts({
         </>
       );
     if (view === "Cash movement") {
-      const list = ["Cash", "Bank", "UPI", "Card"].map((n) => rows.get(n));
+      const list = liquid(db).map((n) => rows.get(n));
       return (
         <>
           <p>

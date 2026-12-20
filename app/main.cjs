@@ -11,6 +11,7 @@ const {
   orderAction,
   guardTable,
   financeAction,
+  bankAction,
   validateFinance,
   voucher,
 } = require("./logic.cjs");
@@ -324,7 +325,9 @@ else
         const old = get();
         if (old.rev !== a)
           throw Error("Reopen the company to refresh accounts");
-        const { data, audit } = financeAction(old, b, user);
+        const { data, audit } = (
+          b.type === "bank" ? bankAction : financeAction
+        )(old, b, user);
         daily();
         transaction(() => {
           db.prepare("update books set data=? where id=?").run(

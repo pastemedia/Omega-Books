@@ -12,6 +12,8 @@ import { Tags } from "./tracking";
 import { Warehouses } from "./warehouses";
 import { tier, available, warehouses, distribute, reprice } from "./model";
 import { Accounts } from "./accounts";
+import { bankAction, bankNames } from "./banking";
+import { Banking } from "./banking-ui";
 import { financeAction } from "./finance";
 import Papa from "papaparse";
 import React, { useState as state, useEffect as effect } from "react";
@@ -67,6 +69,7 @@ const icons: any = {
   Restaurant: I.Utensils,
   Reports: I.ChartNoAxesCombined,
   Accounts: I.BookOpen,
+  Banking: I.Landmark,
   GST: I.Landmark,
   Settings: I.Settings,
 };
@@ -492,7 +495,11 @@ function App() {
     try {
       const next = desk
         ? await desk("finance", db.rev, op)
-        : financeAction(db, op, username || "Demo").data;
+        : (op.type === "bank" ? bankAction : financeAction)(
+            db,
+            op,
+            username || "Demo",
+          ).data;
       if (!desk) localStorage.books = JSON.stringify(next);
       D(next);
       flash("Accounting record saved");
@@ -533,6 +540,7 @@ function App() {
   const due = React.useMemo(() => balances(docs), [docs]);
   const outstanding = (d) => due.get(d.id) ?? d.total - d.paid;
   const visiblePage = (p) =>
+    (p !== "Banking" || owner) &&
     !(
       (p === "Manufacturing" && s.manufacturing === false) ||
       (p === "Restaurant" && s.restaurant === false) ||
@@ -2829,6 +2837,10 @@ function App() {
                   ? methods.filter((m) => m !== "Credit")
                   : methods,
               ],
+              ...((x.method === "Bank" || x.secondary === "Bank") &&
+              bankNames(db).length > 1
+                ? [["bankAccount", "Bank account", bankNames(db)]]
+                : []),
               [
                 "paid",
                 "Tendered ₹ (blank = full)",
@@ -3327,7 +3339,16 @@ function App() {
                   })}
                 </span>
               </div>
-              {page === "Fulfilment" ? (
+              {page === "Banking" ? (
+                <Banking
+                  db={db}
+                  apply={(op) => applyFinance({ ...op, type: "bank" })}
+                  Form={Form}
+                  Table={Table}
+                  csv={csv}
+                  flash={flash}
+                />
+              ) : page === "Fulfilment" ? (
                 <Fulfilment
                   key={String(dueOnly)}
                   dueOnly={dueOnly}

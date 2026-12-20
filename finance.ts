@@ -157,6 +157,27 @@ export function validateFinance(db) {
   )
     throw Error("Invalid accounting backup");
   const accounts = chart(db);
+  if (f.banking !== undefined) {
+    const b = f.banking;
+    for (const k of ["rows", "imports", "matches", "cheques"]) {
+      if (!Array.isArray(b?.[k])) throw Error("Invalid bank register");
+      const ids = new Set();
+      for (const r of b[k]) {
+        const id = k === "imports" ? r.batch : r.id;
+        if (
+          !id ||
+          ids.has(id) ||
+          (k !== "imports" && (!Number.isSafeInteger(r.amount) || !r.amount)) ||
+          (k !== "matches" &&
+            r.account !== "Bank" &&
+            !f.accounts.some((a) => a.bank && a.name === r.account)) ||
+          (["rows", "cheques"].includes(k) && !validDay(r.date))
+        )
+          throw Error("Invalid bank record");
+        ids.add(id);
+      }
+    }
+  }
   for (const e of f.entries) {
     if (!validDay(e.date) || !e.no) throw Error("Invalid journal");
     validateEntry(e.lines, accounts);
@@ -175,9 +196,10 @@ export function voucher(d) {
     sign = d.kind.endsWith("return") ? -1 : 1;
   function money(dir) {
     const split = Math.round(100 * (d.second || 0));
-    put(d.method, dir * (d.paid - split - (d.reward?.gift || 0)));
+    const target = (n) => (n === "Bank" ? d.bankAccount || "Bank" : n);
+    put(target(d.method), dir * (d.paid - split - (d.reward?.gift || 0)));
     if (d.reward?.gift) put("Gift vouchers", dir * d.reward.gift);
-    put(d.secondary || "UPI", dir * split);
+    put(target(d.secondary || "UPI"), dir * split);
   }
   if (d.kind === "Advance applied") {
     put("Customer advances", d.total);

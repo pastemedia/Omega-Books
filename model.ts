@@ -188,6 +188,12 @@ export function production(x, items) {
   };
 }
 export function post(db: any, x: any) {
+  if (
+    x.bankAccount &&
+    x.bankAccount !== "Bank" &&
+    !db.finance?.accounts?.some((a) => a.bank && a.name === x.bankAccount)
+  )
+    throw Error("Unknown bank account");
   if (x.kind !== "KOT") openDate(db, x.date);
   if (!warehouses(db).some((w) => w.id === (x.site ?? "")))
     throw Error("Unknown warehouse");
@@ -2215,3 +2221,4 @@ export function fulfil(db, a, user, role) {
   });
   return { ...result, rev: next.rev, docs: [invoice, challan, ...db.docs] };
 }
+export * from "./banking";

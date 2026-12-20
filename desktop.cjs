@@ -439,6 +439,18 @@ const { _electron } = require("playwright-core"),
     const latest = (await call("open", "Acme", "Owner", "secret77")).data;
     assert.equal(latest.docs[1].invoiceId, shipped.docs[0].id);
     assert.equal(latest.items[0].stock, so.items[0].stock - 1);
+    const bankSaved = await call("finance", latest.rev, {
+      type: "bank",
+      action: "account",
+      name: "Business bank",
+    });
+    assert.equal(bankSaved.finance.accounts.at(-1).bank, true);
+    assert.equal(
+      (
+        await call("open", "Acme", "Owner", "secret77")
+      ).data.finance.accounts.at(-1).name,
+      "Business bank",
+    );
     console.log("Desktop OK", folder);
   } finally {
     await app.close();
