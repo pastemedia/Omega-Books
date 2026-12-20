@@ -261,19 +261,23 @@ else
             throw Error("Warehouse mismatch");
         } else if (!same(old.distribution, a.distribution))
           throw Error("Unexpected warehouse edits");
-        if (b === "Inventory" && old.distribution?.sites?.length) {
+        if (b === "Inventory") {
           const byId = new Map(a.items.map((i) => [i.id, i]));
           if (
             byId.size !== a.items.length ||
             old.items.some(
               (i) =>
+                !same(i.lots, byId.get(i.id)?.lots) ||
+                i.tracking !== byId.get(i.id)?.tracking ||
                 !same(i.locations, byId.get(i.id)?.locations) ||
-                (i.locations &&
+                ((i.locations || i.tracking) &&
                   (byId.get(i.id)?.stock !== i.stock ||
                     byId.get(i.id)?.service !== i.service)),
             ) ||
             a.items.some(
-              (i) => i.locations && !old.items.some((o) => o.id === i.id),
+              (i) =>
+                (i.locations || i.tracking || i.lots) &&
+                !old.items.some((o) => o.id === i.id),
             )
           )
             throw Error("Use stock movements to change warehouse balances");
@@ -320,7 +324,7 @@ else
           !["Distribution", "Settings", "Inventory", "Hold", "Party"].includes(
             b,
           ) ||
-          !same(a.docs, old.docs) ||
+          (b !== "Distribution" && !same(a.docs, old.docs)) ||
           (b !== "Distribution" &&
             b !== "Inventory" &&
             !same(a.items, old.items))

@@ -416,6 +416,7 @@ function Invoice({ d, balance }) {
       stacked && p.taxable && "Taxable " + M(l.net),
       stacked && p.taxAmount && "Tax " + M(l.tax),
       p.sku && l.sku,
+      l.serials && "S/N " + l.serials,
       p.batch && l.batch && "Batch " + l.batch,
       p.expiry && l.expiry && "Exp " + l.expiry,
     ]

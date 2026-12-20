@@ -167,6 +167,10 @@ export function production(x, items) {
           id: part.id,
           name: material.name,
           unit: material.unit,
+          ...(l.components?.[part.id] && {
+            batch: l.components[part.id].batch,
+            serials: l.components[part.id].serials,
+          }),
           used,
           cost: Math.round(used * (material.cost ?? 0)),
         };
@@ -244,17 +248,22 @@ export function post(db: any, x: any) {
     throw Error("Choose a different primary method for split payments");
   const allocations = allocate(db.docs, x, t.total);
   const movements: any[] = [];
-  function move(id, q) {
+  function move(id, q, line) {
     const i = items.find((v) => v.id === id);
     if (!i) throw Error("Unknown item");
     if (i.service) return;
     if (!Number.isFinite(q) || units(q) !== q || !q)
       throw Error("Use up to three decimal places for stock");
+    track(i, x.site || "", q, line, x.date, k);
     locate(i, x.site, q);
     i.stock = units(+i.stock + q);
     if (!Number.isFinite(i.stock) || i.stock < 0)
       throw Error("Insufficient stock: " + i.name);
-    movements.push({ id, q });
+    movements.push({
+      id,
+      q,
+      ...(i.tracking ? { code: line.serials || line.batch } : {}),
+    });
   }
   for (const l of t.lines) {
     const factor = {
@@ -266,7 +275,7 @@ export function post(db: any, x: any) {
       Adjustment: x.reduce ? -1 : 1,
     }[k];
     if (k === "Production") {
-      for (const part of l.inputs) move(part.id, -part.used);
+      for (const part of l.inputs) move(part.id, -part.used, part);
       const output = items.find((i) => i.id === l.id);
       output.cost = Math.round(
         (output.stock * (output.cost ?? 0) + l.materialCost) /
@@ -280,7 +289,7 @@ export function post(db: any, x: any) {
           (input.stock * (input.cost ?? 0) + l.net) / (input.stock + l.qty),
         );
     }
-    if (factor) move(l.id, factor * l.qty);
+    if (factor) move(l.id, factor * l.qty, l);
   }
   const y = +x.date.slice(0, 4) - (+x.date.slice(5, 7) < 4 ? 1 : 0),
     prefix =
@@ -489,8 +498,24 @@ export function splitOrder(db, x, counts) {
       units(qty) !== qty
     )
       throw Error("Check the selected quantities");
-    if (qty) selected.push({ ...line, qty });
-    if (qty < line.qty) rest.push({ ...line, qty: units(line.qty - qty) });
+    const serials = line.serials?.split(",").map((c) => c.trim());
+    if (
+      serials?.length &&
+      (!Number.isInteger(qty) || serials.length !== line.qty)
+    )
+      throw Error("Check serials before splitting");
+    if (qty)
+      selected.push({
+        ...line,
+        qty,
+        ...(serials ? { serials: serials.slice(0, qty).join(", ") } : {}),
+      });
+    if (qty < line.qty)
+      rest.push({
+        ...line,
+        qty: units(line.qty - qty),
+        ...(serials ? { serials: serials.slice(qty).join(", ") } : {}),
+      });
   }
   if (!selected.length || !rest.length)
     throw Error("Choose part of the order and leave at least one item");
@@ -745,9 +770,10 @@ function locate(i, site, q) {
 }
 export function distribute(db, a) {
   const { sites = [], rules = [], transfers = [] } = db.distribution || {};
-  let distribution = { sites, rules, transfers },
+  let distribution = { ...db.distribution, sites, rules, transfers },
     items = db.items;
   const item = items.find((i) => i.id === a.item);
+  if (["track", "count"].includes(a.type)) return inventoryAction(db, a, item);
   if (a.type === "site") {
     const name = String(a.name || "").trim();
     if (
@@ -775,6 +801,9 @@ export function distribute(db, a) {
     const copy = { ...item };
     if (available(item, a.from) < a.qty)
       throw Error("Insufficient stock: " + item.name);
+    const tag = { ...a };
+    track(copy, a.from, -a.qty, tag, a.date, "Transfer");
+    track(copy, a.to, a.qty, tag, a.date, "Transfer");
     if (a.from) locate(copy, a.from, -a.qty);
     if (a.to) locate(copy, a.to, a.qty);
     items = items.map((i) => (i === item ? copy : i));
@@ -849,5 +878,166 @@ export function reprice(db, x) {
           : "",
       };
     }),
+  };
+}
+
+export function lotQty(i, site, code) {
+  return i.lots?.find((l) => l.site === site && l.code === code)?.qty ?? 0;
+}
+export function unassigned(i, site) {
+  return units(
+    available(i, site) -
+      sum(
+        (i.lots || []).filter((l) => l.site === site),
+        (l) => l.qty,
+      ),
+  );
+}
+function track(i, site, q, line, day, kind) {
+  if (!i.tracking) {
+    if (
+      i.expiry &&
+      i.expiry < day &&
+      ["Sale", "Production"].includes(kind) &&
+      q < 0
+    )
+      throw Error("Expired: " + i.name);
+    return;
+  }
+  const serial = i.tracking === "Serial";
+  const codes = String((serial ? line.serials : line.batch) || "")
+    .split(",")
+    .map((c) => c.trim());
+  if (
+    codes.some((c) => !c || c.length > 80) ||
+    new Set(codes).size !== codes.length ||
+    codes.length !== (serial ? Math.abs(q) : 1)
+  )
+    throw Error(
+      i.name +
+        ": enter " +
+        (serial ? "one unique serial per unit" : "one batch per line"),
+    );
+  const lots = (i.lots || []).map((l) => ({ ...l }));
+  for (const code of codes) {
+    const known = lots.find((l) => l.code === code);
+    const lot = lots.find((l) => l.site === site && l.code === code);
+    if (serial && q > 0 && lots.some((l) => l.code === code && l.qty > 0))
+      throw Error("Serial already in stock: " + code);
+    if (serial && known && kind === "Purchase")
+      throw Error("Serial already recorded. Use a return.");
+    const expiry = known?.expiry ?? (line.expiry || "");
+    if (expiry) openDate({}, expiry);
+    if (known && q > 0 && line.expiry && line.expiry !== expiry)
+      throw Error("Expiry differs for " + code);
+    if (
+      expiry &&
+      expiry < day &&
+      q < 0 &&
+      ["Sale", "Production"].includes(kind)
+    )
+      throw Error("Expired: " + code);
+    const qty = units((lot?.qty || 0) + (serial ? Math.sign(q) : q));
+    if (qty < 0)
+      throw Error("Insufficient stock for " + code + " in selected warehouse");
+    if (lot) lot.qty = qty;
+    else lots.push({ site, code, qty, expiry });
+    if (!serial) line.expiry = expiry;
+  }
+  if (serial) {
+    line.serials = codes.join(", ");
+    line.batch = "";
+    line.expiry =
+      codes.length === 1 ? lots.find((l) => l.code === codes[0]).expiry : "";
+  } else line.batch = codes[0];
+  i.lots = lots;
+}
+function inventoryAction(db, a, item) {
+  if (!item || item.service || !warehouses(db).some((w) => w.id === a.site))
+    throw Error("Select a product and warehouse");
+  openDate(db, a.date);
+  const copy = { ...item },
+    line = { batch: a.batch, serials: a.serials, expiry: a.expiry };
+  if (a.type === "track") {
+    if (
+      !["Batch", "Serial"].includes(a.mode) ||
+      (item.tracking && item.tracking !== a.mode)
+    )
+      throw Error("Check tracking mode");
+    if (
+      !(a.qty >= 0) ||
+      !Number.isFinite(a.qty) ||
+      units(a.qty) !== a.qty ||
+      a.qty > unassigned(item, a.site) ||
+      (!a.qty && item.tracking)
+    )
+      throw Error("Check unassigned quantity");
+    if (
+      a.mode === "Serial" &&
+      warehouses(db).some((w) => !Number.isSafeInteger(available(item, w.id)))
+    )
+      throw Error("Serial tracking requires whole units in every warehouse");
+    copy.tracking = a.mode;
+    if (a.qty) track(copy, a.site, a.qty, line, a.date, "Opening");
+    return { ...db, items: db.items.map((i) => (i === item ? copy : i)) };
+  }
+  const code = item.tracking === "Serial" ? a.serials?.trim() : a.batch?.trim();
+  if (item.tracking && (!code || code.includes(",")))
+    throw Error("Count one batch or serial at a time");
+  const before = item.tracking
+    ? lotQty(item, a.site, code)
+    : available(item, a.site);
+  if (
+    !Number.isFinite(a.qty) ||
+    a.qty < 0 ||
+    units(a.qty) !== a.qty ||
+    (item.tracking === "Serial" && ![0, 1].includes(a.qty)) ||
+    !a.note?.trim()
+  )
+    throw Error("Check count and enter a reason");
+  if (item.tracking && unassigned(item, a.site) > 0)
+    throw Error("Assign remaining stock before counting");
+  if (
+    !a.id ||
+    !Number.isSafeInteger(a.time) ||
+    db.distribution?.counts?.some((c) => c.id === a.id)
+  )
+    throw Error("Invalid count reference");
+  const delta = units(a.qty - before);
+  let result = db;
+  if (delta) {
+    const entry = {
+      ...blank("Adjustment"),
+      id: a.id,
+      date: a.date,
+      site: a.site,
+      reduce: delta < 0,
+      note: "Stock count · " + a.note,
+      lines: [
+        {
+          id: item.id,
+          name: item.name,
+          sku: item.sku,
+          unit: item.unit,
+          price: item.cost || 0,
+          cost: item.cost || 0,
+          rate: 0,
+          qty: Math.abs(delta),
+          ...line,
+        },
+      ],
+    };
+    result = post(db, entry);
+    result.docs[0].time = a.time;
+  }
+  return {
+    ...result,
+    distribution: {
+      ...db.distribution,
+      counts: [
+        { ...a, before, delta, no: delta ? result.docs[0].no : "Verified" },
+        ...(db.distribution?.counts || []),
+      ],
+    },
   };
 }

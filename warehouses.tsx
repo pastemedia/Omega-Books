@@ -1,3 +1,4 @@
+import { Tags, Tracking } from "./tracking";
 import React, { useState } from "react";
 import { warehouses, available, date, money, paise } from "./model";
 import { ArrowRightLeft, Download, Plus, Trash2 } from "lucide-react";
@@ -11,7 +12,7 @@ export function Warehouses({ db, apply, Form, Table, csv }) {
   const [tab, T] = useState("Stock"),
     [site, N] = useState(""),
     [query, Q] = useState("");
-  const [v, V] = useState({
+  const [v, V] = useState<any>({
     item: goods[0]?.id || "",
     from: "",
     to: sites[1]?.id || "",
@@ -32,7 +33,16 @@ export function Warehouses({ db, apply, Form, Table, csv }) {
   const movements = tab === "Movements";
   const [filter, F] = useState("*");
   const heads = movements
-    ? ["Date", "Reference", "Type", "Warehouse", "Product", "In", "Out"]
+    ? [
+        "Date",
+        "Reference",
+        "Type",
+        "Warehouse",
+        "Product",
+        "Batch / serial",
+        "In",
+        "Out",
+      ]
     : stock
       ? ["SKU", "Product", "Unit", ...sites.map((w) => w.name), "Total"]
       : prices
@@ -41,7 +51,7 @@ export function Warehouses({ db, apply, Form, Table, csv }) {
   function history() {
     const items = new Map(db.items.map((i) => [i.id, i.name]));
     const rows: any[] = [];
-    function add(d, w, id, q, kind) {
+    function add(d, w, id, q, kind, code = "") {
       if (filter !== "*" && filter !== w) return;
       rows.push([
         d.date,
@@ -49,16 +59,17 @@ export function Warehouses({ db, apply, Form, Table, csv }) {
         kind,
         name(w),
         items.get(id) || id,
+        code,
         q > 0 ? q : "",
         q < 0 ? -q : "",
       ]);
     }
     for (const d of db.docs)
       for (const m of d.movements || [])
-        add(d, d.site || "", m.id, m.q, d.kind);
+        add(d, d.site || "", m.id, m.q, d.kind, m.code);
     for (const t of transfers) {
-      add(t, t.from, t.item, -t.qty, "Transfer");
-      add(t, t.to, t.item, t.qty, "Transfer");
+      add(t, t.from, t.item, -t.qty, "Transfer", t.serials || t.batch);
+      add(t, t.to, t.item, t.qty, "Transfer", t.serials || t.batch);
     }
     return rows.sort((a, b) => b[0].localeCompare(a[0]));
   }
@@ -98,7 +109,15 @@ export function Warehouses({ db, apply, Form, Table, csv }) {
   return (
     <div className="finance depot">
       <div className="tabs">
-        {["Stock", "Transfers", "Movements", "Price lists"].map((t) => (
+        {[
+          "Stock",
+          "Transfers",
+          "Movements",
+          "Price lists",
+          "Batches & serials",
+          "Stock count",
+          "Labels",
+        ].map((t) => (
           <button
             key={t}
             className={tab === t ? "active" : ""}
@@ -111,184 +130,218 @@ export function Warehouses({ db, apply, Form, Table, csv }) {
           </button>
         ))}
       </div>
-      <article>
-        {movements ? (
-          <label>
-            Warehouse{" "}
-            <select
-              aria-label="Filter warehouse"
-              value={filter}
-              onChange={(e) => F(e.target.value)}
-            >
-              <option value="*">All warehouses</option>
-              {sites.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : stock ? (
-          <form
-            className="row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              apply({ type: "site", name: site }, () => {
-                N("");
-                if (!v.to) V({ ...v, to: "W1" });
-              });
-            }}
-          >
-            <input
-              placeholder="Warehouse name"
-              aria-label="Warehouse name"
-              required
-              maxLength={60}
-              value={site}
-              onChange={(e) => N(e.target.value)}
-            />
-            <button className="primary">
-              <Plus /> Add warehouse
-            </button>
-          </form>
-        ) : prices ? (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              apply({
-                type: "rate",
-                item: r.item,
-                party: r.party,
-                min: r.min,
-                price: paise(r.rate),
-              });
-            }}
-          >
-            <Form
-              v={r}
-              set={R}
-              fields={[
-                ["item", "Product", choices(db.items)],
-                [
-                  "party",
-                  "Price list",
-                  [
-                    ["", "Wholesale · all customers"],
-                    ...db.parties.map((p) => [p.id, p.name]),
-                  ],
-                ],
-                [
-                  "min",
-                  "Minimum quantity",
-                  "number",
-                  { min: 0.001, step: 0.001 },
-                ],
-                ["rate", "Unit price (₹)", "number", { min: 0.01, step: 0.01 }],
-              ]}
-            />
-            <p>
-              Standard price {money(rateItem?.price || 0)} · Customer rates take
-              priority. Saving the same product, list and quantity replaces the
-              rate.
-            </p>
-            <button className="primary" disabled={!rateItem}>
-              Save rate
-            </button>
-          </form>
-        ) : sites.length < 2 ? (
-          <p>Add a second warehouse under Stock to start transferring items.</p>
-        ) : (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              apply({ type: "transfer", ...v }, () =>
-                V({ ...v, qty: 1, note: "" }),
-              );
-            }}
-          >
-            <Form
-              v={v}
-              set={V}
-              fields={[
-                ["item", "Product", choices(goods)],
-                ["date", "Transfer date", "date"],
-                ["from", "From warehouse", options],
-                ["to", "To warehouse", options],
-                [
-                  "qty",
-                  "Transfer quantity",
-                  "number",
-                  { min: 0.001, step: 0.001, required: true },
-                ],
-                ["note", "Reference or reason"],
-              ]}
-            />
-            <p>
-              Available at {name(v.from)} · {item ? available(item, v.from) : 0}{" "}
-              {item?.unit}
-            </p>
-            <button className="primary" disabled={!item || v.from === v.to}>
-              <ArrowRightLeft /> Transfer stock
-            </button>
-          </form>
-        )}
-      </article>
-      <article>
-        <div className="row controls">
-          <h3>
-            {stock
-              ? "Stock by warehouse"
-              : prices
-                ? "Saved rates"
-                : movements
-                  ? "Stock movements"
-                  : "Transfer history"}
-          </h3>
-          <input
-            aria-label="Filter records"
-            placeholder="Filter records"
-            value={query}
-            onChange={(e) => Q(e.target.value)}
-          />
-          <button onClick={() => csv([heads, ...visible.map((v) => v.row)])}>
-            <Download /> Export CSV
-          </button>
-        </div>
-        <Table
-          heads={prices ? [...heads, "Action"] : heads}
-          rows={visible.map(({ row, j }) =>
-            prices
-              ? [
-                  ...row,
-                  <span className="row">
-                    <button
-                      onClick={() => {
-                        const a = rules[j];
-                        R({
-                          item: a.item,
-                          party: a.party,
-                          min: a.min,
-                          rate: a.price / 100,
-                        });
-                      }}
-                    >
-                      Edit
-                    </button>
-                    <button
-                      aria-label="Remove rate"
-                      onClick={() =>
-                        confirm("Remove this rate from future bills?") &&
-                        apply({ ...rules[j], type: "remove" })
-                      }
-                    >
-                      <Trash2 />
-                    </button>
-                  </span>,
-                ]
-              : row,
-          )}
+      {["Batches & serials", "Stock count", "Labels"].includes(tab) ? (
+        <Tracking
+          key={tab}
+          tab={tab}
+          db={db}
+          apply={apply}
+          Table={Table}
+          csv={csv}
         />
-      </article>
+      ) : (
+        <>
+          <article>
+            {movements ? (
+              <label>
+                Warehouse{" "}
+                <select
+                  aria-label="Filter warehouse"
+                  value={filter}
+                  onChange={(e) => F(e.target.value)}
+                >
+                  <option value="*">All warehouses</option>
+                  {sites.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : stock ? (
+              <form
+                className="row"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  apply({ type: "site", name: site }, () => {
+                    N("");
+                    if (!v.to) V({ ...v, to: "W1" });
+                  });
+                }}
+              >
+                <input
+                  placeholder="Warehouse name"
+                  aria-label="Warehouse name"
+                  required
+                  maxLength={60}
+                  value={site}
+                  onChange={(e) => N(e.target.value)}
+                />
+                <button className="primary">
+                  <Plus /> Add warehouse
+                </button>
+              </form>
+            ) : prices ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  apply({
+                    type: "rate",
+                    item: r.item,
+                    party: r.party,
+                    min: r.min,
+                    price: paise(r.rate),
+                  });
+                }}
+              >
+                <Form
+                  v={r}
+                  set={R}
+                  fields={[
+                    ["item", "Product", choices(db.items)],
+                    [
+                      "party",
+                      "Price list",
+                      [
+                        ["", "Wholesale · all customers"],
+                        ...db.parties.map((p) => [p.id, p.name]),
+                      ],
+                    ],
+                    [
+                      "min",
+                      "Minimum quantity",
+                      "number",
+                      { min: 0.001, step: 0.001 },
+                    ],
+                    [
+                      "rate",
+                      "Unit price (₹)",
+                      "number",
+                      { min: 0.01, step: 0.01 },
+                    ],
+                  ]}
+                />
+                <p>
+                  Standard price {money(rateItem?.price || 0)} · Customer rates
+                  take priority. Saving the same product, list and quantity
+                  replaces the rate.
+                </p>
+                <button className="primary" disabled={!rateItem}>
+                  Save rate
+                </button>
+              </form>
+            ) : sites.length < 2 ? (
+              <p>
+                Add a second warehouse under Stock to start transferring items.
+              </p>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  apply({ type: "transfer", ...v }, () =>
+                    V({ ...v, qty: 1, note: "", serials: "", batch: "" }),
+                  );
+                }}
+              >
+                <Form
+                  v={v}
+                  set={(n) =>
+                    V(
+                      n.item !== v.item || n.from !== v.from
+                        ? { ...n, serials: "", batch: "" }
+                        : n,
+                    )
+                  }
+                  fields={[
+                    ["item", "Product", choices(goods)],
+                    ["date", "Transfer date", "date"],
+                    ["from", "From warehouse", options],
+                    ["to", "To warehouse", options],
+                    [
+                      "qty",
+                      "Transfer quantity",
+                      "number",
+                      { min: 0.001, step: 0.001, required: true },
+                    ],
+                    ["note", "Reference or reason"],
+                  ]}
+                />
+                <Tags
+                  item={item}
+                  site={v.from}
+                  value={v}
+                  onChange={(patch) => V({ ...v, ...patch })}
+                />
+                <p>
+                  Available at {name(v.from)} ·{" "}
+                  {item ? available(item, v.from) : 0} {item?.unit}
+                </p>
+                <button className="primary" disabled={!item || v.from === v.to}>
+                  <ArrowRightLeft /> Transfer stock
+                </button>
+              </form>
+            )}
+          </article>
+          <article>
+            <div className="row controls">
+              <h3>
+                {stock
+                  ? "Stock by warehouse"
+                  : prices
+                    ? "Saved rates"
+                    : movements
+                      ? "Stock movements"
+                      : "Transfer history"}
+              </h3>
+              <input
+                aria-label="Filter records"
+                placeholder="Filter records"
+                value={query}
+                onChange={(e) => Q(e.target.value)}
+              />
+              <button
+                onClick={() => csv([heads, ...visible.map((v) => v.row)])}
+              >
+                <Download /> Export CSV
+              </button>
+            </div>
+            <Table
+              heads={prices ? [...heads, "Action"] : heads}
+              rows={visible.map(({ row, j }) =>
+                prices
+                  ? [
+                      ...row,
+                      <span className="row">
+                        <button
+                          onClick={() => {
+                            const a = rules[j];
+                            R({
+                              item: a.item,
+                              party: a.party,
+                              min: a.min,
+                              rate: a.price / 100,
+                            });
+                          }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          aria-label="Remove rate"
+                          onClick={() =>
+                            confirm("Remove this rate from future bills?") &&
+                            apply({ ...rules[j], type: "remove" })
+                          }
+                        >
+                          <Trash2 />
+                        </button>
+                      </span>,
+                    ]
+                  : row,
+              )}
+            />
+          </article>
+        </>
+      )}
     </div>
   );
 }

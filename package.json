@@ -1,6 +1,6 @@
 {
   "name": "omega-books",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "",
   "main": "index.js",
   "scripts": {
@@ -17,6 +17,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "esbuild": "^0.28.2",
+    "jsbarcode": "^3.12.3",
     "lucide-react": "^1.94.0",
     "papaparse": "^5.7.2",
     "playwright-core": "^1.66.1",

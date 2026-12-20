@@ -843,3 +843,16 @@ output {
 .depot .row input { max-width:320px }
 .depot .scroll {overflow:auto}
 .depot th {white-space:nowrap}
+.depot .form,.depot form,.tagFields {margin:12px 0}
+.tagFields {grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
+.tagFields label,.tagFields select{min-width:0;max-width:100%}
+.depot .tabs { flex-wrap:wrap }
+.labelSheet {display:none}
+.stockLabel{display:flex;flex-direction:column;justify-content:center;align-items:center;width:60mm;height:32mm;background:white;color:black;font:10pt Arial;break-inside:avoid}
+.stockLabel b{white-space:nowrap;max-width:56mm;overflow:hidden;text-overflow:ellipsis}
+.stockLabel svg{width:58mm;height:19mm;max-width:none}
+@media print {
+ body:has(.labelSheet):not(:has(dialog[open])) > :not(.labelSheet){display:none!important}
+ body:not(:has(dialog[open])) > .labelSheet{display:block;font-size:0}
+ .labelSheet>div{display:inline-block;vertical-align:top;break-inside:avoid}
+}

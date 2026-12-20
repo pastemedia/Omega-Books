@@ -239,6 +239,33 @@ const { _electron } = require("playwright-core"),
         .W1,
       1,
     );
+    let current = moved;
+    for (const action of [
+      { type: "track", mode: "Batch", qty: 1 },
+      {
+        type: "count",
+        id: "c1",
+        time: Date.now(),
+        qty: 0,
+        note: "Stock check",
+      },
+    ]) {
+      const op = {
+        ...action,
+        item: part.id,
+        site: "W1",
+        batch: "L1",
+        date: blank().date,
+      };
+      current = distribute(current, op);
+      current.rev++;
+      await call("save", current, "Distribution", op);
+    }
+    assert.equal(
+      (await call("open", "Acme", "Owner", "secret77")).data.distribution
+        .counts[0].delta,
+      -1,
+    );
     console.log("Desktop OK", folder);
   } finally {
     await app.close();

@@ -402,3 +402,83 @@ test("quantity breaks, customer priority, manual overrides and retail fallback",
   d = distribute(d, { ...d.distribution.rules[0], type: "remove" });
   assert.equal(bill(10, "customer").price, 7000);
 });
+const { lotQty, unassigned } = require("./app/logic.cjs");
+const assign = {
+  type: "track",
+  item: "a",
+  site: "",
+  mode: "Batch",
+  qty: 20,
+  batch: "P1",
+  expiry: "2030-01-01",
+  date: "2026-01-01",
+};
+const tracked = distribute(site, assign);
+const counted = {
+  ...assign,
+  type: "count",
+  id: "check1",
+  qty: 17,
+  time: 1,
+  note: "Verified",
+};
+test("batch allocation, transfer, expiry and depletion", () => {
+  assert.equal(unassigned(tracked.items[0], ""), 10);
+  assert.throws(() => distribute(tracked, assign));
+  const moved = distribute(tracked, { ...move, batch: "P1", qty: 10 });
+  assert.equal(lotQty(moved.items[0], "W1", "P1"), 10);
+  const sale = {
+    ...x,
+    site: "W1",
+    date: "2026-02-01",
+    lines: [{ ...x.lines[0], batch: "P1", qty: 10 }],
+  };
+  assert.throws(() => post(moved, { ...sale, date: "2030-01-02" }), /Expired/);
+  assert.throws(() =>
+    post(moved, { ...sale, lines: [{ ...sale.lines[0], batch: "bad" }] }),
+  );
+  const posted = post(moved, sale);
+  assert.equal(posted.docs[0].lines[0].expiry, "2030-01-01");
+  assert.equal(lotQty(posted.items[0], "W1", "P1"), 0);
+  assert.equal(unassigned(posted.items[0], ""), 10);
+});
+test("physical count creates one adjustment only for variance and respects locks", () => {
+  assert.throws(() => distribute(tracked, counted), /Assign/);
+  const all = distribute(tracked, { ...assign, qty: 10, batch: "P2" });
+  const countedDb = distribute(all, counted);
+  assert.equal(countedDb.items[0].stock, 27);
+  assert.equal(countedDb.docs[0].kind, "Adjustment");
+  assert.equal(countedDb.distribution.counts[0].delta, -3);
+  assert.throws(() => distribute(countedDb, counted));
+  assert.throws(() =>
+    distribute({ ...all, finance: { lock: assign.date } }, counted),
+  );
+  assert.equal(
+    distribute(countedDb, { ...counted, id: "next" }).docs.length,
+    1,
+  );
+});
+test("serial uniqueness across locations, quantities and returns", () => {
+  const serial = distribute(site, {
+    ...assign,
+    mode: "Serial",
+    qty: 2,
+    serials: "A,B",
+  });
+  const moved = distribute(serial, { ...move, serials: "B", qty: 1 });
+  assert.throws(() =>
+    distribute(moved, { ...assign, mode: "Serial", qty: 1, serials: "B" }),
+  );
+  const sale = {
+    ...x,
+    date: assign.date,
+    lines: [{ ...x.lines[0], serials: "A" }],
+  };
+  assert.throws(() =>
+    post(moved, { ...sale, lines: [{ ...sale.lines[0], qty: 2 }] }),
+  );
+  const sold = post(moved, sale);
+  assert.throws(() => post(sold, { ...sale, id: "other" }));
+  const returned = post(sold, { ...sale, id: "return", kind: "Sales return" });
+  assert.equal(lotQty(returned.items[0], "", "A"), 1);
+});

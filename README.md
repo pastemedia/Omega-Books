@@ -1,4 +1,14 @@
-# Omega Books 1.5 · offline Windows billing preview
+# Omega Books 1.6 · offline Windows billing preview
+
+## Phase 8 · Batch and serial control
+
+Back up the company before upgrading. Existing item-level batch and expiry details stay in place until you enable tracking. Review them and copy the correct dates and codes into the register when assigning quantities. Test the process with a sample company first.
+
+1. Open Warehouses → Batches & serials. Select a product, warehouse and tracking method. **The method is permanent across warehouses.** Assign existing stock in portions without changing totals. Enter zero on first setup to enable tracking without assigning units. Assign remaining quantities at each location before counting. Unassigned units cannot be sold or transferred until identified.
+2. Enter one batch per line or comma-separated serials, one per whole unit. Serial uniqueness is enforced per product across locations. Expiry is optional. Enter it when first registering a code. A known code retains its original expiry. Use the register to find depleted codes and filter expired or upcoming stock within 30 days. Codes are case-sensitive.
+3. Choose available stock at checkout. Dated codes appear earliest first. Use Another batch for additional sales lines. Scan the product barcode first, then enter or select the code separately. Sales and production consumption are blocked after expiry based on the document date. Specify tracked components for manufacturing and codes for returns and transfers. Use the invoice designer to show batch and expiry. Serial numbers appear in line details.
+4. Under Stock count, select a location and count one product, batch or serial at a time. Enter 0 or 1 for a serial. Record a reason even for a matching count. Confirm a variance to post an inventory adjustment dated today at current cost. Review the count history and export CSV. Correct errors with a new documented count.
+5. Labels prints the product barcode or SKU as Code 128 with name and selling price. Use printable ASCII codes up to 24 characters. Print the A4 sheet at 100% without browser headers. Test alignment and scan a sample before printing a full run. The sheet uses 60 × 32 mm labels, three across and eight rows. Label stock margins must match the preview.
 
 ## Phase 7 · Warehouses and price lists
 
@@ -43,7 +53,7 @@ Settle or review held orders before upgrading. Older orders lack kitchen change 
 
 ## Start here
 
-Run Omega-Books-1.5-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
+Run Omega-Books-1.6-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
 
 Try Orbit Electronics in Demo. Click the company name at the bottom left, choose Create new company, enter a unique name and owner credentials. Keep your password safe. Each company has a separate set of records within one local SQLite file. Anyone with access to the Windows profile may be able to read these files. Use a protected Windows account and encrypted disk. Demo is open to all users.
 
@@ -72,6 +82,6 @@ New Manufacturer and Restaurant companies start with the matching module enabled
 
 ## Developer notes
 
-Use Node 24, npm ci, npm run build, npm run check and npm test. Start with Electron 41.5.0 pointing at app/. desktop.cjs runs an isolated Linux Electron test with the runtime in /tmp/e and an X display. test.cjs, warehouse.test.cjs, accounts.test.cjs and print.test.cjs expect a static server on 127.0.0.1:8844 serving app/ and /usr/bin/chromium. PDF tests require Poppler. Browser mode uses disposable local storage for UI testing only.
+Use Node 24, npm ci, npm run build, npm run check and npm test. Start with Electron 41.5.0 pointing at app/. desktop.cjs runs an isolated Linux Electron test with the runtime in /tmp/e and an X display. test.cjs, tracking.test.cjs, warehouse.test.cjs, accounts.test.cjs and print.test.cjs expect a static server on 127.0.0.1:8844 serving app/ and /usr/bin/chromium. PDF tests require Poppler. Browser mode uses disposable local storage for UI testing only.
 
 For Windows packaging, extract the official Electron 41.5.0 win32-x64 runtime to a clean directory, verify SHA256 80ca17147647872ddf2c5322e7aad198b67ab179954998eebc295316861ecd51, run node brand.mjs RUNTIME_DIRECTORY, then node manifest.mjs RUNTIME_DIRECTORY and makensis -DRUNTIME=RUNTIME_DIRECTORY setup.nsi on Linux with NSIS 3.11. The custom icon source is app/mark.svg. Microsoft Fluent Emoji illustrations and bundled dependency licenses are included in app/.

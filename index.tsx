@@ -1,3 +1,4 @@
+import { Tags } from "./tracking";
 import { Warehouses } from "./warehouses";
 import { tier, available, warehouses, distribute, reprice } from "./model";
 import { Accounts } from "./accounts";
@@ -706,7 +707,11 @@ function App() {
     if (j >= 0) lines[j] = { ...lines[j], qty: +lines[j].qty + 1 };
     else {
       j = lines.length;
-      let { img, locations, ...rest } = i;
+      let { img, locations, lots, ...rest } = i;
+      if (i.tracking) {
+        rest.batch = "";
+        rest.expiry = "";
+      }
       lines.push({
         ...rest,
         qty: 1,
@@ -740,9 +745,16 @@ function App() {
   }
   const low = (i) => !i.service && i.stock <= (i.reorder ?? 5);
   const expires = (i) =>
-    !i.service &&
-    i.expiry &&
-    i.expiry <= date(new Date(Date.now() + 30 * 86400000));
+    i.tracking
+      ? i.lots?.some(
+          (l) =>
+            l.qty > 0 &&
+            l.expiry &&
+            l.expiry <= date(new Date(Date.now() + 30 * 86400000)),
+        )
+      : !i.service &&
+        i.expiry &&
+        i.expiry <= date(new Date(Date.now() + 30 * 86400000));
   const products = filter(
     page === pos || page === "Inventory" ? items : [],
     q,
@@ -1633,7 +1645,7 @@ function App() {
             fields={[
               ["party", "Party · F3", party, { id: "party" }],
               ["date", "Date", "date"],
-              ...(!cash.includes(x.kind) && db.distribution?.sites.length
+              ...(!cash.includes(x.kind) && db.distribution?.sites?.length
                 ? [
                     [
                       "site",
@@ -1717,12 +1729,39 @@ function App() {
             <>
               {x.lines.map((l, j) => (
                 <div
-                  key={l.id}
+                  key={l.id + "-" + j}
                   tabIndex={0}
                   onFocus={() => S(j)}
                   className={"line " + (selected === j ? "chosen" : "")}
                 >
                   <b>{l.name}</b>
+                  <Tags
+                    item={items.find((i) => i.id === l.id)}
+                    value={l}
+                    site={x.site}
+                    incoming={
+                      ["Purchase", "Production", "Sales return"].includes(
+                        x.kind,
+                      ) ||
+                      (x.kind === "Adjustment" && !x.reduce)
+                    }
+                    onChange={(patch) => line(j, patch)}
+                  />
+                  {l.tracking === "Batch" && !making && !x.table && (
+                    <button
+                      onClick={() =>
+                        X({
+                          ...x,
+                          lines: [
+                            ...x.lines,
+                            { ...l, qty: 1, batch: "", expiry: "" },
+                          ],
+                        })
+                      }
+                    >
+                      + Another batch
+                    </button>
+                  )}
                   {l.priceTier && <small className="blue">{l.priceTier}</small>}
                   {x.kind === "Sale" && x.table && allowedKind("KOT") && (
                     <input
@@ -1736,6 +1775,22 @@ function App() {
                   {making &&
                     calc.lines?.[j]?.inputs.map((part, n) => (
                       <small key={n}>
+                        <Tags
+                          item={items.find((i) => i.id === part.id)}
+                          site={x.site}
+                          value={l.components?.[part.id] || {}}
+                          onChange={(patch) =>
+                            line(j, {
+                              components: {
+                                ...l.components,
+                                [part.id]: {
+                                  ...l.components?.[part.id],
+                                  ...patch,
+                                },
+                              },
+                            })
+                          }
+                        />
                         {part.name} · {part.used} {part.unit} · {M(part.cost)}
                       </small>
                     ))}
@@ -2714,8 +2769,12 @@ function App() {
                 ["unit", "Unit"],
                 ["rate", "GST %", "number", { max: 100 }],
                 ["hsn", "HSN / SAC"],
-                ["batch", "Batch"],
-                ["expiry", "Expiry", "date"],
+                ...(!v.tracking
+                  ? [
+                      ["batch", "Batch"],
+                      ["expiry", "Expiry", "date"],
+                    ]
+                  : []),
                 ["warehouse", "Warehouse"],
                 ["fav", "Favourite", "checkbox"],
                 ["service", "Service", "checkbox"],
