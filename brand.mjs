@@ -13,8 +13,8 @@ for (let g of R.Resource.IconGroupEntry.fromEntries(res.entries))
     R.Data.IconFile.from(fs.readFileSync("omega.ico")).icons.map((i) => i.data),
   );
 for (let vi of R.Resource.VersionInfo.fromEntries(res.entries)) {
-  vi.setFileVersion(2, 6, 0, 0, 1033);
-  vi.setProductVersion(2, 6, 0, 0, 1033);
+  vi.setFileVersion(2, 7, 0, 0, 1033);
+  vi.setProductVersion(2, 7, 0, 0, 1033);
   vi.setStringValues(
     { lang: 1033, codepage: 1200 },
     {

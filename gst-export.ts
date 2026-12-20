@@ -61,7 +61,7 @@ function unit(l) {
     throw Error("Review GST unit for " + l.name);
   return code;
 }
-function check(d) {
+function check(d, zero = false) {
   if (d.settings.tax !== "Regular") throw Error("Regular GST only");
   const seller = gst(d.settings.gst),
     buyer = d.person?.gst?.trim() ? gst(d.person.gst) : "",
@@ -74,10 +74,15 @@ function check(d) {
   let net = 0,
     tax = 0;
   const lines = d.lines.map((l) => {
-    if (!/^(?:\d{4}|\d{6}|\d{8})$/.test(l.hsn || ""))
+    if (!zero && !/^(?:\d{4}|\d{6}|\d{8})$/.test(l.hsn || ""))
       throw Error("Check HSN/SAC for " + l.name);
     if (
-      !(l.rate > 0 && l.rate <= 100 && l.net > 0 && l.qty > 0) ||
+      !(
+        (zero ? l.rate === 0 && l.tax === 0 : l.rate > 0) &&
+        l.rate <= 100 &&
+        l.net > 0 &&
+        l.qty > 0
+      ) ||
       !Number.isSafeInteger(l.tax) ||
       Math.abs((l.net * l.rate) / 100 - l.tax) > 1
     )
@@ -87,7 +92,7 @@ function check(d) {
     net += l.net;
     return {
       ...l,
-      uqc: unit(l),
+      uqc: zero ? "" : unit(l),
       cgst: c,
       sgst: d.inter ? 0 : l.tax - c,
       igst: d.inter ? l.tax : 0,
@@ -125,7 +130,11 @@ function rupees(r) {
     if (key in r) result[key] = money(r[key]);
   return result;
 }
-export function gstr1(db, month) {
+export function gstr1(db, month, format = "GST3.2.4", classifications = {}) {
+  const sample = format === "GST3.2.4",
+    nil = new Map(),
+    operators = new Map(),
+    descriptions = new Map();
   const issues = [],
     rows = [],
     b2b = new Map(),
@@ -150,7 +159,15 @@ export function gstr1(db, month) {
   );
   for (const d of docs) {
     try {
-      const { seller, buyer, pos, lines } = check(d);
+      const review = sample ? classifications[d.id] : undefined;
+      const kind = review?.kind || "";
+      if (
+        kind &&
+        !["nil_amt", "expt_amt", "ngsup_amt", "operator"].includes(kind)
+      )
+        throw Error("Check supply classification");
+      const zero = !!kind && kind !== "operator";
+      const { seller, buyer, pos, lines } = check(d, zero);
       if (seller !== gstin)
         throw Error("GSTIN differs from current registration");
       if (seen.has(d.no)) throw Error("Duplicate document");
@@ -172,6 +189,34 @@ export function gstr1(db, month) {
         if (!buyer && source.inter && source.total > 10000000)
           throw Error("B2CL credit note requires CDNUR review");
       }
+      if (zero) {
+        if (credit) throw Error("Review zero-rate credit separately");
+        const sply_ty = (d.inter ? "INTER" : "INTRA") + (buyer ? "B2B" : "B2C");
+        const n = group(nil, sply_ty, {
+          sply_ty,
+          nil_amt: 0,
+          expt_amt: 0,
+          ngsup_amt: 0,
+        });
+        n[kind] += d.net;
+        group(series, 1, []).push(d.no);
+        rows.push([d.no, "NIL · " + kind, pos, 0, 0, d.total]);
+        continue;
+      }
+      if (kind === "operator") {
+        const etin = gst(review.etin);
+        if (etin === gstin) throw Error("Check operator GSTIN");
+        const op = group(operators, etin, {
+          etin,
+          suppval: 0,
+          igst: 0,
+          cgst: 0,
+          sgst: 0,
+          cess: 0,
+        });
+        op.suppval += sign * d.net;
+        for (const key of ["igst", "cgst", "sgst"]) op[key] += sign * d[key];
+      }
       const section = buyer
         ? credit
           ? "CDNR"
@@ -192,6 +237,8 @@ export function gstr1(db, month) {
           qty: 0,
           val: 0,
         });
+        if (sample && !descriptions.has(h))
+          descriptions.set(h, l.name || String(l.hsn));
         h.qty += l.service ? 0 : sign * Math.round(l.qty * 1000);
         h.val += sign * (l.net + l.tax);
         add(h, l, sign);
@@ -199,7 +246,7 @@ export function gstr1(db, month) {
           add(
             group(b2cs, pos + "-" + l.rate, {
               sply_ty: d.inter ? "INTER" : "INTRA",
-              ty: "OE",
+              ...(sample ? { typ: "OE" } : { ty: "OE" }),
               pos,
               rt: l.rate,
             }),
@@ -211,6 +258,11 @@ export function gstr1(db, month) {
         num: i + 1,
         itm_det: rupees(r),
       }));
+      if (sample && section === "B2CL")
+        for (const item of itms) {
+          delete item.itm_det.camt;
+          delete item.itm_det.samt;
+        }
       const invoice = {
         inum: d.no,
         idt: day(d.date),
@@ -281,17 +333,46 @@ export function gstr1(db, month) {
   const payload: any = {
     gstin,
     fp: month.slice(5) + month.slice(0, 4),
+    ...(sample ? { version: "GST3.2.4", hash: "hash" } : {}),
     doc_issue: { doc_det },
     hsn: {},
   };
+  if (nil.size)
+    payload.nil = {
+      inv: [...nil.values()].map(
+        ({ sply_ty, expt_amt, nil_amt, ngsup_amt }) => ({
+          sply_ty,
+          expt_amt: money(expt_amt),
+          nil_amt: money(nil_amt),
+          ngsup_amt: money(ngsup_amt),
+        }),
+      ),
+    };
+  if (operators.size)
+    payload.supeco = {
+      clttx: [...operators.values()].map(
+        ({ etin, suppval, igst, cgst, sgst, cess }) => ({
+          etin,
+          suppval: money(suppval),
+          igst: money(igst),
+          cgst: money(cgst),
+          sgst: money(sgst),
+          cess: money(cess),
+        }),
+      ),
+    };
   for (const type of ["hsn_b2b", "hsn_b2c"]) {
     const list = [...hsn.values()]
       .filter((h) => h.type === type)
-      .map(({ type, qty, ...h }, i) => ({
-        ...rupees(h),
-        qty: qty / 1000,
-        num: i + 1,
-      }));
+      .map((entry, i) => {
+        const { type, qty, val, ...h } = entry;
+        return {
+          ...rupees(h),
+          ...(sample ? { desc: descriptions.get(entry) } : { val: money(val) }),
+          qty: qty / 1000,
+          num: i + 1,
+        };
+      });
     if (list.length) payload.hsn[type] = list;
   }
   for (const [key, map] of Object.entries({ b2b, cdnr, b2cl, b2cs }))

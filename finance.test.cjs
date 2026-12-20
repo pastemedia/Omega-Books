@@ -773,3 +773,66 @@ test("GST export blocks bad checksum and inconsistent tax, references separately
   d.person.gst = "14BBBBB0000B1Z1";
   assert.match(gstr1(b, "2026-04").issues[0][1], /checksum/);
 });
+test("GST3.2.4 uses classified supplies and operator summaries without duplicating revenue", () => {
+  let b = gstDemo();
+  const addSale = (price, rate, party, place) => {
+    b = record(b, "Sale", {
+      date: "2026-11-15",
+      party,
+      place,
+      inter: place !== "14",
+      lines: [
+        {
+          ...b.items[0],
+          name: "Laptops",
+          unit: "NOS",
+          hsn: "847130",
+          price,
+          rate,
+          qty: 1,
+        },
+      ],
+    });
+    return b.docs[0].id;
+  };
+  addSale(10000000, 18, "p", "14");
+  addSale(12000000, 18, "", "27");
+  const op = addSale(5000000, 18, "", "14");
+  const zero = addSale(1500000, 0, "p", "14");
+  assert.equal(gstr1(b, "2026-11").json, null);
+  const choices = {
+    [zero]: { kind: "nil_amt" },
+    [op]: { kind: "operator", etin: "18CCCCC0000C1ZJ" },
+  };
+  const { issues, json } = gstr1(b, "2026-11", "GST3.2.4", choices);
+  assert.deepEqual(issues, []);
+  assert.equal(json.version, "GST3.2.4");
+  assert.equal(json.hash, "hash");
+  assert.equal(json.b2cs[0].typ, "OE");
+  assert.equal(json.nil.inv[0].sply_ty, "INTRAB2B");
+  assert.equal(json.nil.inv[0].nil_amt, 15000);
+  assert.equal(json.supeco.clttx[0].suppval, 50000);
+  assert.equal(json.hsn.hsn_b2c[0].txval, 170000);
+  assert.equal(json.hsn.hsn_b2b[0].desc, "Laptops");
+  assert.equal(json.doc_issue.doc_det[0].docs[0].net_issue, 4);
+  assert.deepEqual(Object.keys(json.b2cl[0].inv[0].itms[0].itm_det).sort(), [
+    "csamt",
+    "iamt",
+    "rt",
+    "txval",
+  ]);
+  if (process.env.OMEGA_FORMAT_SAMPLE)
+    require("node:fs").writeFileSync(
+      process.env.OMEGA_FORMAT_SAMPLE,
+      JSON.stringify(json, null, 2),
+    );
+  assert.equal(
+    gstr1(b, "2026-11", "GST3.2.4", { ...choices, [op]: { kind: "nil_amt" } })
+      .json,
+    null,
+  );
+  b.docs.shift();
+  const previous = gstr1(b, "2026-11", "legacy").json;
+  assert.equal(previous.b2cs[0].ty, "OE");
+  assert.equal(previous.version, undefined);
+});

@@ -65,6 +65,14 @@ const { chromium } = require("playwright-core"),
     }
     assert.equal((await exportData()).b2b[0].inv[0].val, 472);
     await capture("gstr25");
+    await p.getByText(/Nil, exempt, non-GST/).click();
+    await p.getByLabel("Classify document").selectOption(db.docs[0].id);
+    await p.getByLabel("Supply category").selectOption("operator");
+    await p.getByLabel("Operator GSTIN").fill("18CCCCC0000C1ZJ");
+    const json = await exportData();
+    assert.equal(json.version, "GST3.2.4");
+    assert.equal(json.supeco.clttx[0].suppval, 400);
+    await capture("gst27");
     await p.getByLabel("Export document").selectOption(db.docs[0].id);
     for (const [key, val] of Object.entries({
       "Dispatch PIN": "795001",

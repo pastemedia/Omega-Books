@@ -162,7 +162,24 @@ export function Portal({ direct, nic, db, Form, Table, apply, owner, csv }) {
   const [month, M] = useState(date().slice(0, 7)),
     [id, I] = useState(""),
     [refs, R] = useState<any>({});
-  const report = useMemo(() => gstr1(db, month), [db, month]);
+  const [format, setFormat] = useState("GST3.2.4"),
+    [choices, choose] = useState({}),
+    [selected, select] = useState("");
+  const report = useMemo(
+    () => gstr1(db, month, format, choices),
+    [db, month, format, choices],
+  );
+  const sources = db.docs.filter(
+    (d) =>
+      ["Sale", "Sales return"].includes(d.kind) && d.date.slice(0, 7) === month,
+  );
+  const current = choices[selected] || {};
+  function classify(entry) {
+    const next = { ...choices };
+    if (!entry.kind) delete next[selected];
+    else next[selected] = entry;
+    choose(next);
+  }
   const invoices = db.docs.filter(
     (d) => d.kind === "Sale" && d.date.slice(0, 7) === month,
   );
@@ -188,6 +205,8 @@ export function Portal({ direct, nic, db, Form, Table, apply, owner, csv }) {
           value={month}
           onChange={(e) => {
             M(e.target.value);
+            choose({});
+            select("");
             I("");
             R({});
           }}
@@ -276,6 +295,70 @@ export function Portal({ direct, nic, db, Form, Table, apply, owner, csv }) {
         </>
       ) : (
         <>
+          <label>
+            GSTR-1 format
+            <select
+              aria-label="GSTR-1 format"
+              value={format}
+              onChange={(e) => setFormat(e.target.value)}
+            >
+              <option>GST3.2.4</option>
+              <option value="legacy">Previous Omega format</option>
+            </select>
+          </label>
+          {format === "GST3.2.4" && (
+            <>
+              <p>
+                Reference format · The hash field is a placeholder. Validate
+                with the current GST utility before upload.
+              </p>
+              <details>
+                <summary>
+                  Nil, exempt, non-GST and e-commerce supplies ·{" "}
+                  {Object.keys(choices).length} classified
+                </summary>
+                <p>
+                  Selections apply to whole documents for this export session.
+                  Review mixed supplies separately. Operator totals supplement
+                  sales already included.
+                </p>
+                <select
+                  aria-label="Classify document"
+                  value={selected}
+                  onChange={(e) => select(e.target.value)}
+                >
+                  <option value="">Select document</option>
+                  {sources.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.no} · {money(s.total)} {choices[s.id]?.kind}
+                    </option>
+                  ))}
+                </select>
+                {selected && (
+                  <Form
+                    v={current}
+                    set={classify}
+                    fields={[
+                      [
+                        "kind",
+                        "Supply category",
+                        [
+                          ["", "Standard"],
+                          ["nil_amt", "Nil rated"],
+                          ["expt_amt", "Exempt"],
+                          ["ngsup_amt", "Non-GST"],
+                          ["operator", "E-commerce operator · TCS"],
+                        ],
+                      ],
+                      ...(current.kind === "operator"
+                        ? [["etin", "Operator GSTIN"]]
+                        : []),
+                    ]}
+                  />
+                )}
+              </details>
+            </>
+          )}
           <p>
             Taxable domestic B2B, B2CS, B2CL and registered credit notes · HSN
             and invoice series included. Check other document series,

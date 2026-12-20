@@ -1,4 +1,13 @@
-# Omega Books 2.6 · offline Windows billing preview
+# Omega Books 2.7 · offline Windows billing preview
+
+## Phase 19 · GSTR-1 reference format
+
+Open GST → JSON exports, select the full reporting month and leave Export document on GSTR-1. The default GST3.2.4 format follows the supplied example. Previous Omega format remains available. The version and literal "hash" placeholder come from the example. They do not establish acceptance by a government portal.
+
+1. Review the sales and credit notes. The exporter groups B2B, B2CL, B2CS and registered credit notes. It uses typ for B2CS and omits local tax amounts for B2CL. Separate B2B and B2C HSN summaries use the first item name in each HSN, unit and rate group as the description. Verify those descriptions.
+2. Expand Nil, exempt, non-GST and e-commerce supplies. Select a whole invoice and classify a zero-rate document as nil-rated, exempt or non-GST. Mixed invoices and zero-rate credits need separate review. Unclassified zero-rate lines block the export.
+3. For a taxable sale through an operator collecting TCS, select E-commerce operator and enter its GSTIN. The operator summary is supplementary. Do not add it again to turnover. Review operator credits separately. Selections are temporary and reset when the month changes or the panel closes.
+4. Inspect the JSON. Empty categories are omitted. Invoice series are derived from recorded documents only. Verify cancellations and unrecorded series independently. The generated example contains synthetic records for testing only. Validate any real draft with the applicable official utility before uploading.
 
 ## Phase 18 · NIC Direct generation preview
 
@@ -185,7 +194,7 @@ Settle or review held orders before upgrading. Older orders lack kitchen change 
 
 ## Start here
 
-Run Omega-Books-2.6-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
+Run Omega-Books-2.7-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
 
 Try Orbit Electronics in Demo. Click the company name at the bottom left, choose Create new company, enter a unique name and owner credentials. Keep your password safe. Each company has a separate set of records within one local SQLite file. Anyone with access to the Windows profile may be able to read these files. Use a protected Windows account and encrypted disk. Demo is open to all users.
 
