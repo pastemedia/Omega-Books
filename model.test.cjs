@@ -320,3 +320,85 @@ test("print defaults remain independent across document types and paper sizes", 
   assert.equal(printOptions(second, "KOT").paper, "80 mm");
   assert.equal(original.printProfiles, undefined);
 });
+const { distribute, available, reprice } = require("./app/logic.cjs");
+const site = distribute(db, { type: "site", name: "Factory" });
+const move = {
+  type: "transfer",
+  item: "a",
+  qty: 10.125,
+  from: "",
+  to: "W1",
+  date: "2026-06-01",
+};
+const factory = distribute(site, move);
+test("transfers conserve total stock and leave source snapshots unchanged", () => {
+  assert.equal(available(site.items[0]), 30);
+  assert.equal(available(factory.items[0]), 19.875);
+  assert.equal(factory.items[0].stock, 30);
+  const second = distribute(factory, { type: "site", name: "Store" });
+  const third = distribute(second, { ...move, from: "W1", to: "W2" });
+  assert.equal(available(third.items[0], "W2"), 10.125);
+  assert.equal(
+    available(distribute(third, { ...move, from: "W2", to: "" }).items[0]),
+    30,
+  );
+  assert.equal(third.docs.length, 0);
+});
+test("warehouse controls reject duplicate, overdrawn, locked and malformed transfers", () => {
+  assert.throws(() => distribute(site, { type: "site", name: " factory " }));
+  for (const patch of [
+    { qty: -1 },
+    { qty: 31 },
+    { qty: 0.0001 },
+    { to: "" },
+    { to: "W9" },
+  ])
+    assert.throws(() => distribute(site, { ...move, ...patch }));
+  assert.throws(
+    () => distribute({ ...site, finance: { lock: move.date } }, move),
+    /closed/,
+  );
+});
+test("sales, returns, purchases and manufacturing respect warehouse availability", () => {
+  const doc = (kind, qty, i = 0) => ({
+    ...blank(kind),
+    site: "W1",
+    lines: [{ ...db.items[i], qty }],
+  });
+  assert.throws(() => post(factory, doc("Sale", 11)), /Insufficient/);
+  assert.throws(
+    () => post(factory, { ...doc("Sale", 20), site: "" }),
+    /Insufficient/,
+  );
+  const sold = post(factory, doc("Sale", 2));
+  assert.equal(available(sold.items[0], "W1"), 8.125);
+  const returned = post(sold, doc("Sales return", 2));
+  const made = post(returned, doc("Production", 2, 1));
+  assert.equal(available(made.items[0], "W1"), 0.125);
+  assert.equal(available(made.items[1], "W1"), 2);
+  const bought = post(made, doc("Purchase", 5));
+  assert.equal(available(bought.items[0], "W1"), 5.125);
+  assert.equal(available(bought.items[0]), 19.875);
+});
+test("quantity breaks, customer priority, manual overrides and retail fallback", () => {
+  let d = { ...db, parties: [{ id: "customer" }] };
+  for (const [min, price, party] of [
+    [5, 8000, ""],
+    [10, 7000, ""],
+    [2, 6500, "customer"],
+  ])
+    d = distribute(d, { type: "rate", item: "a", party, min, price });
+  const bill = (qty, party = "", l = x.lines[0]) =>
+    reprice(d, { ...x, party, lines: [{ ...l, qty }] }).lines[0];
+  assert.equal(bill(5).price, 8000);
+  assert.equal(bill(10).price, 7000);
+  const customer = bill(10, "customer");
+  assert.equal(customer.price, 6500);
+  assert.equal(bill(1, "", customer).price, 10000);
+  assert.equal(
+    bill(20, "", { ...customer, manualPrice: true, price: 5000 }).price,
+    5000,
+  );
+  d = distribute(d, { ...d.distribution.rules[0], type: "remove" });
+  assert.equal(bill(10, "customer").price, 7000);
+});

@@ -1,4 +1,14 @@
-# Omega Books 1.4 · offline Windows billing preview
+# Omega Books 1.5 · offline Windows billing preview
+
+## Phase 7 · Warehouses and price lists
+
+Back up your company before upgrading. Existing stock and earlier movements belong to Main. Compare the Stock tab totals with Inventory before allocating quantities.
+
+1. As owner or manager, open Warehouses and add a uniquely named location. Under Transfers, select the product, source, destination, date and quantity. Add a reference and choose Transfer stock. A transfer moves one product immediately between locations in the same company. To correct a transfer, enter a reverse transfer referencing its number.
+2. Use Movements to trace receipts and issues by warehouse. Filter by product or reference and export CSV. Opening quantities entered on item creation are included in stock balances. The movement register lists posted transactions only.
+3. Select the warehouse on each bill. A document uses one warehouse, including both inputs and outputs for production. Stock is checked at posting against current quantities. Company-wide average costs remain shared. Internal transfers do not generate tax documents, intercompany sales or accounting entries. Use only for locations within the same registration.
+4. In Price lists, select a product, Wholesale or a party, a minimum quantity and a rupee unit price. Save multiple breaks per product. The highest qualifying customer threshold takes priority, then the highest qualifying wholesale threshold, then the standard price. Wholesale applies to walk-ins too. Edit a rate at the same threshold to replace it. Remove the previous rule separately if changing thresholds.
+5. In a sale or quotation, scan an item or change its quantity or party to apply rates. Manual line price edits take precedence. Remove and re-add a line to resume automatic pricing. Confirm the original sale rate manually on returns. Posted documents retain their prices.
 
 ## Phase 6 · Accounts and GST
 
@@ -33,7 +43,7 @@ Settle or review held orders before upgrading. Older orders lack kitchen change 
 
 ## Start here
 
-Run Omega-Books-1.4-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
+Run Omega-Books-1.5-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
 
 Try Orbit Electronics in Demo. Click the company name at the bottom left, choose Create new company, enter a unique name and owner credentials. Keep your password safe. Each company has a separate set of records within one local SQLite file. Anyone with access to the Windows profile may be able to read these files. Use a protected Windows account and encrypted disk. Demo is open to all users.
 
@@ -62,6 +72,6 @@ New Manufacturer and Restaurant companies start with the matching module enabled
 
 ## Developer notes
 
-Use Node 24, npm ci, npm run build, npm run check and npm test. Start with Electron 41.5.0 pointing at app/. desktop.cjs runs an isolated Linux Electron test with the runtime in /tmp/e and an X display. test.cjs, accounts.test.cjs and print.test.cjs expect a static server on 127.0.0.1:8844 serving app/ and /usr/bin/chromium. PDF tests require Poppler. Browser mode uses disposable local storage for UI testing only.
+Use Node 24, npm ci, npm run build, npm run check and npm test. Start with Electron 41.5.0 pointing at app/. desktop.cjs runs an isolated Linux Electron test with the runtime in /tmp/e and an X display. test.cjs, warehouse.test.cjs, accounts.test.cjs and print.test.cjs expect a static server on 127.0.0.1:8844 serving app/ and /usr/bin/chromium. PDF tests require Poppler. Browser mode uses disposable local storage for UI testing only.
 
 For Windows packaging, extract the official Electron 41.5.0 win32-x64 runtime to a clean directory, verify SHA256 80ca17147647872ddf2c5322e7aad198b67ab179954998eebc295316861ecd51, run node brand.mjs RUNTIME_DIRECTORY, then node manifest.mjs RUNTIME_DIRECTORY and makensis -DRUNTIME=RUNTIME_DIRECTORY setup.nsi on Linux with NSIS 3.11. The custom icon source is app/mark.svg. Microsoft Fluent Emoji illustrations and bundled dependency licenses are included in app/.

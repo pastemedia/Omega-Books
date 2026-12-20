@@ -1,0 +1,294 @@
+import React, { useState } from "react";
+import { warehouses, available, date, money, paise } from "./model";
+import { ArrowRightLeft, Download, Plus, Trash2 } from "lucide-react";
+export function Warehouses({ db, apply, Form, Table, csv }) {
+  const sites = warehouses(db),
+    options = sites.map((w) => [w.id, w.name]),
+    name = (id) => sites.find((w) => w.id === id)?.name;
+  const { rules = [], transfers = [] } = db.distribution || {},
+    goods = db.items.filter((i) => !i.service);
+  const choices = (items) => items.map((i) => [i.id, i.name + " · " + i.sku]);
+  const [tab, T] = useState("Stock"),
+    [site, N] = useState(""),
+    [query, Q] = useState("");
+  const [v, V] = useState({
+    item: goods[0]?.id || "",
+    from: "",
+    to: sites[1]?.id || "",
+    qty: 1,
+    date: date(),
+    note: "",
+  });
+  const [r, R] = useState({
+    item: db.items[0]?.id || "",
+    party: "",
+    min: 1,
+    rate: 0,
+  });
+  const item = goods.find((i) => i.id === v.item),
+    rateItem = db.items.find((i) => i.id === r.item);
+  const stock = tab === "Stock",
+    prices = tab === "Price lists";
+  const movements = tab === "Movements";
+  const [filter, F] = useState("*");
+  const heads = movements
+    ? ["Date", "Reference", "Type", "Warehouse", "Product", "In", "Out"]
+    : stock
+      ? ["SKU", "Product", "Unit", ...sites.map((w) => w.name), "Total"]
+      : prices
+        ? ["Product", "Applies to", "Min. quantity", "Unit price"]
+        : ["Reference", "Date", "Product", "From", "To", "Quantity", "Note"];
+  function history() {
+    const items = new Map(db.items.map((i) => [i.id, i.name]));
+    const rows: any[] = [];
+    function add(d, w, id, q, kind) {
+      if (filter !== "*" && filter !== w) return;
+      rows.push([
+        d.date,
+        d.no,
+        kind,
+        name(w),
+        items.get(id) || id,
+        q > 0 ? q : "",
+        q < 0 ? -q : "",
+      ]);
+    }
+    for (const d of db.docs)
+      for (const m of d.movements || [])
+        add(d, d.site || "", m.id, m.q, d.kind);
+    for (const t of transfers) {
+      add(t, t.from, t.item, -t.qty, "Transfer");
+      add(t, t.to, t.item, t.qty, "Transfer");
+    }
+    return rows.sort((a, b) => b[0].localeCompare(a[0]));
+  }
+  const rows = movements
+    ? history()
+    : stock
+      ? goods.map((i) => [
+          i.sku,
+          i.name,
+          i.unit,
+          ...sites.map((w) => available(i, w.id)),
+          i.stock,
+        ])
+      : prices
+        ? rules.map((a) => [
+            db.items.find((i) => i.id === a.item)?.name || a.item,
+            a.party
+              ? db.parties.find((p) => p.id === a.party)?.name || a.party
+              : "Wholesale",
+            a.min,
+            money(a.price),
+          ])
+        : transfers.map((t) => [
+            t.no,
+            t.date,
+            t.name,
+            name(t.from),
+            name(t.to),
+            t.qty + " " + t.unit,
+            t.note,
+          ]);
+  const visible = rows
+    .map((row, j) => ({ row, j }))
+    .filter(({ row }) =>
+      row.join(" ").toLowerCase().includes(query.toLowerCase()),
+    );
+  return (
+    <div className="finance depot">
+      <div className="tabs">
+        {["Stock", "Transfers", "Movements", "Price lists"].map((t) => (
+          <button
+            key={t}
+            className={tab === t ? "active" : ""}
+            onClick={() => {
+              T(t);
+              Q("");
+            }}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
+      <article>
+        {movements ? (
+          <label>
+            Warehouse{" "}
+            <select
+              aria-label="Filter warehouse"
+              value={filter}
+              onChange={(e) => F(e.target.value)}
+            >
+              <option value="*">All warehouses</option>
+              {sites.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : stock ? (
+          <form
+            className="row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              apply({ type: "site", name: site }, () => {
+                N("");
+                if (!v.to) V({ ...v, to: "W1" });
+              });
+            }}
+          >
+            <input
+              placeholder="Warehouse name"
+              aria-label="Warehouse name"
+              required
+              maxLength={60}
+              value={site}
+              onChange={(e) => N(e.target.value)}
+            />
+            <button className="primary">
+              <Plus /> Add warehouse
+            </button>
+          </form>
+        ) : prices ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              apply({
+                type: "rate",
+                item: r.item,
+                party: r.party,
+                min: r.min,
+                price: paise(r.rate),
+              });
+            }}
+          >
+            <Form
+              v={r}
+              set={R}
+              fields={[
+                ["item", "Product", choices(db.items)],
+                [
+                  "party",
+                  "Price list",
+                  [
+                    ["", "Wholesale · all customers"],
+                    ...db.parties.map((p) => [p.id, p.name]),
+                  ],
+                ],
+                [
+                  "min",
+                  "Minimum quantity",
+                  "number",
+                  { min: 0.001, step: 0.001 },
+                ],
+                ["rate", "Unit price (₹)", "number", { min: 0.01, step: 0.01 }],
+              ]}
+            />
+            <p>
+              Standard price {money(rateItem?.price || 0)} · Customer rates take
+              priority. Saving the same product, list and quantity replaces the
+              rate.
+            </p>
+            <button className="primary" disabled={!rateItem}>
+              Save rate
+            </button>
+          </form>
+        ) : sites.length < 2 ? (
+          <p>Add a second warehouse under Stock to start transferring items.</p>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              apply({ type: "transfer", ...v }, () =>
+                V({ ...v, qty: 1, note: "" }),
+              );
+            }}
+          >
+            <Form
+              v={v}
+              set={V}
+              fields={[
+                ["item", "Product", choices(goods)],
+                ["date", "Transfer date", "date"],
+                ["from", "From warehouse", options],
+                ["to", "To warehouse", options],
+                [
+                  "qty",
+                  "Transfer quantity",
+                  "number",
+                  { min: 0.001, step: 0.001, required: true },
+                ],
+                ["note", "Reference or reason"],
+              ]}
+            />
+            <p>
+              Available at {name(v.from)} · {item ? available(item, v.from) : 0}{" "}
+              {item?.unit}
+            </p>
+            <button className="primary" disabled={!item || v.from === v.to}>
+              <ArrowRightLeft /> Transfer stock
+            </button>
+          </form>
+        )}
+      </article>
+      <article>
+        <div className="row controls">
+          <h3>
+            {stock
+              ? "Stock by warehouse"
+              : prices
+                ? "Saved rates"
+                : movements
+                  ? "Stock movements"
+                  : "Transfer history"}
+          </h3>
+          <input
+            aria-label="Filter records"
+            placeholder="Filter records"
+            value={query}
+            onChange={(e) => Q(e.target.value)}
+          />
+          <button onClick={() => csv([heads, ...visible.map((v) => v.row)])}>
+            <Download /> Export CSV
+          </button>
+        </div>
+        <Table
+          heads={prices ? [...heads, "Action"] : heads}
+          rows={visible.map(({ row, j }) =>
+            prices
+              ? [
+                  ...row,
+                  <span className="row">
+                    <button
+                      onClick={() => {
+                        const a = rules[j];
+                        R({
+                          item: a.item,
+                          party: a.party,
+                          min: a.min,
+                          rate: a.price / 100,
+                        });
+                      }}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      aria-label="Remove rate"
+                      onClick={() =>
+                        confirm("Remove this rate from future bills?") &&
+                        apply({ ...rules[j], type: "remove" })
+                      }
+                    >
+                      <Trash2 />
+                    </button>
+                  </span>,
+                ]
+              : row,
+          )}
+        />
+      </article>
+    </div>
+  );
+}

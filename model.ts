@@ -184,6 +184,8 @@ export function production(x, items) {
 }
 export function post(db: any, x: any) {
   if (x.kind !== "KOT") openDate(db, x.date);
+  if (!warehouses(db).some((w) => w.id === (x.site ?? "")))
+    throw Error("Unknown warehouse");
   x = production(x, db.items);
   const t = calculate(x, db.settings),
     k = x.kind,
@@ -248,6 +250,7 @@ export function post(db: any, x: any) {
     if (i.service) return;
     if (!Number.isFinite(q) || units(q) !== q || !q)
       throw Error("Use up to three decimal places for stock");
+    locate(i, x.site, q);
     i.stock = units(+i.stock + q);
     if (!Number.isFinite(i.stock) || i.stock < 0)
       throw Error("Insufficient stock: " + i.name);
@@ -725,3 +728,126 @@ export function rupeeWords(amount: number) {
   );
 }
 export * from "./finance";
+
+export function warehouses(db) {
+  return [{ id: "", name: "Main" }, ...(db.distribution?.sites || [])];
+}
+export function available(i, site = "") {
+  return site
+    ? (i.locations?.[site] ?? 0)
+    : units(i.stock - sum(Object.values(i.locations || {}), Number));
+}
+function locate(i, site, q) {
+  const next = units(available(i, site) + q);
+  if (!Number.isFinite(next) || next < 0)
+    throw Error("Insufficient stock: " + i.name + " in selected warehouse");
+  if (site) i.locations = { ...i.locations, [site]: next };
+}
+export function distribute(db, a) {
+  const { sites = [], rules = [], transfers = [] } = db.distribution || {};
+  let distribution = { sites, rules, transfers },
+    items = db.items;
+  const item = items.find((i) => i.id === a.item);
+  if (a.type === "site") {
+    const name = String(a.name || "").trim();
+    if (
+      !name ||
+      name.length > 60 ||
+      warehouses(db).some((s) => s.name.toLowerCase() === name.toLowerCase())
+    )
+      throw Error("Enter a unique warehouse name");
+    distribution.sites = [...sites, { id: "W" + (sites.length + 1), name }];
+  } else if (a.type === "transfer") {
+    openDate(db, a.date);
+    if (
+      !item ||
+      item.service ||
+      a.from === a.to ||
+      ![a.from, a.to].every((w) => warehouses(db).some((s) => s.id === w))
+    )
+      throw Error("Choose an item and two different warehouses");
+    if (
+      !(a.qty > 0) ||
+      !Number.isSafeInteger(Math.round(a.qty * 1000)) ||
+      units(a.qty) !== a.qty
+    )
+      throw Error("Use a positive quantity with up to three decimals");
+    const copy = { ...item };
+    if (available(item, a.from) < a.qty)
+      throw Error("Insufficient stock: " + item.name);
+    if (a.from) locate(copy, a.from, -a.qty);
+    if (a.to) locate(copy, a.to, a.qty);
+    items = items.map((i) => (i === item ? copy : i));
+    distribution.transfers = [
+      {
+        ...a,
+        no: "TR-" + (transfers.length + 1),
+        name: item.name,
+        unit: item.unit,
+      },
+      ...transfers,
+    ];
+  } else if (a.type === "rate" || a.type === "remove") {
+    const rest = rules.filter(
+      (r) => r.item !== a.item || r.party !== a.party || r.min !== a.min,
+    );
+    if (a.type === "rate") {
+      if (
+        !item ||
+        (a.party !== "" && !db.parties.some((p) => p.id === a.party)) ||
+        !(a.min > 0) ||
+        !Number.isFinite(a.min) ||
+        units(a.min) !== a.min ||
+        !Number.isSafeInteger(a.price) ||
+        a.price <= 0
+      )
+        throw Error("Choose an item and enter a positive quantity and price");
+      rest.unshift({
+        item: a.item,
+        party: a.party,
+        min: a.min,
+        price: a.price,
+      });
+    }
+    distribution.rules = rest;
+  } else throw Error("Invalid warehouse action");
+  return { ...db, items, distribution };
+}
+export function tier(db, x, item, qty) {
+  if (
+    !["Sale", "Quotation", "Proforma", "Delivery challan", "KOT"].includes(
+      x.kind,
+    )
+  )
+    return;
+  return db.distribution?.rules
+    ?.filter(
+      (r) =>
+        r.item === item.id && (!r.party || r.party === x.party) && qty >= r.min,
+    )
+    .sort((a, b) => Number(!!b.party) - Number(!!a.party) || b.min - a.min)[0];
+}
+export function reprice(db, x) {
+  if (
+    !["Sale", "Quotation", "Proforma", "Delivery challan", "KOT"].includes(
+      x.kind,
+    )
+  )
+    return x;
+  return {
+    ...x,
+    lines: x.lines.map((l) => {
+      if (l.manualPrice) return l;
+      const r = tier(db, x, l, l.qty);
+      if (!r && !l.priceTier) return l;
+      return {
+        ...l,
+        basePrice: l.basePrice ?? l.price,
+        price: r?.price ?? l.basePrice ?? l.price,
+        priceTier: r
+          ? (r.party ? "Customer" : "Wholesale") + " · " + r.min + "+"
+          : "",
+      };
+    }),
+  };
+}

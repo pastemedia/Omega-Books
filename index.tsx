@@ -1,3 +1,5 @@
+import { Warehouses } from "./warehouses";
+import { tier, available, warehouses, distribute, reprice } from "./model";
 import { Accounts } from "./accounts";
 import { financeAction } from "./finance";
 import Papa from "papaparse";
@@ -42,6 +44,7 @@ const icons: any = {
   Sales: I.ReceiptText,
   Purchases: I.ShoppingBag,
   Inventory: I.Package,
+  Warehouses: I.Warehouse,
   Parties: I.Users,
   Payments: I.Wallet,
   Expenses: I.Banknote,
@@ -362,12 +365,17 @@ function App() {
       busy.current = false;
     }
   }
-  async function save(next, action, after = () => B("")) {
+  async function save(
+    next,
+    action,
+    after = () => B(""),
+    payload: any = undefined,
+  ) {
     if (busy.current) return;
     busy.current = true;
     try {
       next = { ...next, rev: db.rev + 1 };
-      if (desk) await desk("save", next, action);
+      if (desk) await desk("save", next, action, payload);
       else localStorage.books = JSON.stringify(next);
       D(next);
       after();
@@ -395,6 +403,7 @@ function App() {
           "Expenses",
           "Purchases",
           "Payments",
+          "Warehouses",
           "Accounts",
           "GST",
         ].includes(p))
@@ -697,7 +706,7 @@ function App() {
     if (j >= 0) lines[j] = { ...lines[j], qty: +lines[j].qty + 1 };
     else {
       j = lines.length;
-      let { img, ...rest } = i;
+      let { img, locations, ...rest } = i;
       lines.push({
         ...rest,
         qty: 1,
@@ -711,7 +720,7 @@ function App() {
           : i.price,
       });
     }
-    X({ ...x, lines });
+    X(reprice(db, { ...x, lines }));
     S(j);
     Q("");
     focus("#search");
@@ -720,7 +729,7 @@ function App() {
     let lines = x.lines.slice();
     if (values) lines[j] = { ...lines[j], ...values };
     else lines.splice(j, 1);
-    X({ ...x, lines });
+    X(reprice(db, { ...x, lines }));
     S(Math.min(j, Math.max(0, lines.length - 1)));
   }
   let calc: any = { total: 0, tax: 0, subtotal: 0 };
@@ -840,6 +849,7 @@ function App() {
           X({
             ...blank(d.kind),
             party: d.party,
+            site: d.site,
             lines: d.lines,
             discount: d.discount,
             note: d.note,
@@ -1406,6 +1416,9 @@ function App() {
       await save({ ...db, items: [...items, ...imported] }, "Inventory");
   }
   function catalogue() {
+    const count = (i) => (page === pos ? available(i, x.site) : i.stock);
+    const quote = (i) =>
+      page === pos ? (tier(db, x, i, 1)?.price ?? i.price) : i.price;
     return (
       <>
         <div className="row">
@@ -1499,7 +1512,7 @@ function App() {
             heads={["SKU", "Product", "Stock", "Price"]}
             rows={products
               .slice(0, maxList)
-              .map((i) => [i.sku, i.name, i.stock, M(i.price)])}
+              .map((i) => [i.sku, i.name, count(i), M(quote(i))])}
             click={(j) =>
               page === pos ? add(products[j]) : editItem(products[j])
             }
@@ -1518,9 +1531,9 @@ function App() {
                   {i.name}
                 </b>
                 <small>
-                  {i.service ? "Service" : i.stock + " " + i.unit} · {i.sku}
+                  {i.service ? "Service" : count(i) + " " + i.unit} · {i.sku}
                 </small>
-                <b className="blue">{M(i.price)}</b>
+                <b className="blue">{M(quote(i))}</b>
               </button>
             ))}
           </div>
@@ -1612,7 +1625,7 @@ function App() {
             v={x}
             set={(n) =>
               X({
-                ...n,
+                ...(n.party !== x.party ? reprice(db, n) : n),
                 target:
                   n.party !== x.party || n.date !== x.date ? "" : x.target,
               })
@@ -1620,6 +1633,15 @@ function App() {
             fields={[
               ["party", "Party · F3", party, { id: "party" }],
               ["date", "Date", "date"],
+              ...(!cash.includes(x.kind) && db.distribution?.sites.length
+                ? [
+                    [
+                      "site",
+                      "Warehouse",
+                      warehouses(db).map((w) => [w.id, w.name]),
+                    ],
+                  ]
+                : []),
               ...(!cash.includes(x.kind)
                 ? [
                     [
@@ -1701,6 +1723,7 @@ function App() {
                   className={"line " + (selected === j ? "chosen" : "")}
                 >
                   <b>{l.name}</b>
+                  {l.priceTier && <small className="blue">{l.priceTier}</small>}
                   {x.kind === "Sale" && x.table && allowedKind("KOT") && (
                     <input
                       className="instruction"
@@ -1733,7 +1756,11 @@ function App() {
                         (making ? (calc.lines?.[j]?.price ?? 0) : l.price) / 100
                       }
                       onChange={(e) =>
-                        line(j, { price: paise(e.target.value) })
+                        line(j, {
+                          price: paise(e.target.value),
+                          manualPrice: true,
+                          priceTier: "",
+                        })
                       }
                     />
                     <b>
@@ -2520,6 +2547,7 @@ function App() {
                           v.kind === "Purchase order" ? "Purchase" : "Sale",
                         ),
                         lines: v.lines,
+                        site: v.site,
                         party: v.party,
                         inter: v.inter,
                         discount: v.discount,
@@ -2784,12 +2812,15 @@ function App() {
               const Icon = icons[p];
               return (
                 <React.Fragment key={p}>
-                  {([2, 10].includes(i) ||
-                    i === (visiblePage("Manufacturing") ? 8 : 9)) && (
+                  {(["Sales", "Reports"].includes(p) ||
+                    p ===
+                      (visiblePage("Manufacturing")
+                        ? "Manufacturing"
+                        : "Restaurant")) && (
                     <small>
                       {i === 2
                         ? "Business"
-                        : i === 8 || i === 9
+                        : p === "Manufacturing" || p === "Restaurant"
                           ? "Operations"
                           : "Insights"}
                     </small>
@@ -2859,7 +2890,21 @@ function App() {
                   })}
                 </span>
               </div>
-              {["Accounts", "GST"].includes(page) ? (
+              {page === "Warehouses" ? (
+                <Warehouses
+                  db={db}
+                  Form={Form}
+                  Table={Table}
+                  csv={csv}
+                  apply={(a, after) => {
+                    try {
+                      save(distribute(db, a), "Distribution", after, a);
+                    } catch (e) {
+                      flash(e);
+                    }
+                  }}
+                />
+              ) : ["Accounts", "GST"].includes(page) ? (
                 <Accounts
                   key={page}
                   db={db}

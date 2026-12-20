@@ -1,5 +1,6 @@
 const {
   post,
+  distribute,
   types,
   orderAction,
   guardTable,
@@ -253,6 +254,30 @@ else
         )
           throw Error("Owner only");
         const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+        if (b === "Distribution") {
+          if (role === "Cashier") throw Error("Cashier restriction");
+          const expected = distribute(old, c);
+          if (!same({ ...expected, rev: a.rev }, a))
+            throw Error("Warehouse mismatch");
+        } else if (!same(old.distribution, a.distribution))
+          throw Error("Unexpected warehouse edits");
+        if (b === "Inventory" && old.distribution?.sites?.length) {
+          const byId = new Map(a.items.map((i) => [i.id, i]));
+          if (
+            byId.size !== a.items.length ||
+            old.items.some(
+              (i) =>
+                !same(i.locations, byId.get(i.id)?.locations) ||
+                (i.locations &&
+                  (byId.get(i.id)?.stock !== i.stock ||
+                    byId.get(i.id)?.service !== i.service)),
+            ) ||
+            a.items.some(
+              (i) => i.locations && !old.items.some((o) => o.id === i.id),
+            )
+          )
+            throw Error("Use stock movements to change warehouse balances");
+        }
         if (!same(old.finance, a.finance))
           throw Error("Use accounting actions to update the ledger");
         if (
@@ -292,9 +317,13 @@ else
           )
             throw Error("Document mismatch");
         } else if (
-          !["Settings", "Inventory", "Hold", "Party"].includes(b) ||
+          !["Distribution", "Settings", "Inventory", "Hold", "Party"].includes(
+            b,
+          ) ||
           !same(a.docs, old.docs) ||
-          (b !== "Inventory" && !same(a.items, old.items))
+          (b !== "Distribution" &&
+            b !== "Inventory" &&
+            !same(a.items, old.items))
         )
           throw Error("Unexpected changes");
         if (b === "Hold" && a.held[0]) guardTable(old, a.held[0]);
@@ -304,7 +333,11 @@ else
             JSON.stringify(a),
             id,
           );
-          log(b + (types.includes(b) ? " " + a.docs[0].no : ""));
+          log(
+            b === "Distribution"
+              ? b + " " + c.type + " " + (c.item || c.name)
+              : b + (types.includes(b) ? " " + a.docs[0].no : ""),
+          );
         });
         return true;
       }

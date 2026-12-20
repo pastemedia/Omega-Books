@@ -215,6 +215,30 @@ const { _electron } = require("playwright-core"),
         .length,
       1,
     );
+    const { distribute } = require("./app/logic.cjs");
+    const addSite = { type: "site", name: "Branch" };
+    const branch = distribute(after, addSite);
+    branch.rev++;
+    await call("save", branch, "Distribution", addSite);
+    const move = {
+      type: "transfer",
+      item: part.id,
+      from: "",
+      to: "W1",
+      date: blank().date,
+      qty: 1,
+    };
+    const moved = distribute(branch, move);
+    moved.rev++;
+    await assert.rejects(
+      call("save", moved, "Distribution", { ...move, qty: 2 }),
+    );
+    await call("save", moved, "Distribution", move);
+    assert.equal(
+      (await call("open", "Acme", "Owner", "secret77")).data.items[0].locations
+        .W1,
+      1,
+    );
     console.log("Desktop OK", folder);
   } finally {
     await app.close();

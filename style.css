@@ -838,3 +838,8 @@ output {
   width: 100%;
   margin-top: 5px;
 }
+.depot article { margin-top:16px }
+.depot .form { grid-template-columns:repeat(auto-fit,minmax(205px,1fr)); }
+.depot .row input { max-width:320px }
+.depot .scroll {overflow:auto}
+.depot th {white-space:nowrap}
