@@ -1,3 +1,5 @@
+import { Drawer } from "./drawer";
+import { activeShift, shiftAction } from "./model";
 import { Tags } from "./tracking";
 import { Warehouses } from "./warehouses";
 import { tier, available, warehouses, distribute, reprice } from "./model";
@@ -42,6 +44,7 @@ const desk = (window as any).desk,
 const icons: any = {
   Overview: I.LayoutDashboard,
   "Point of sale": I.ScanLine,
+  Drawer: I.Wallet,
   Sales: I.ReceiptText,
   Purchases: I.ShoppingBag,
   Inventory: I.Package,
@@ -255,6 +258,8 @@ function App() {
     [compact, Z] = state(localStorage.density === "compact"),
     [bindings, Y] = state(JSON.parse(localStorage.shortcuts || "{}"));
   const [location, setLocation] = state("");
+  const [showBill, display] = state(false),
+    [lastSale, receipt] = state<any>(null);
   const [username, setUsername] = state("");
   const [demo, setDemo] = state(false);
   const [db, D] = state<any>(),
@@ -315,6 +320,8 @@ function App() {
       setLocation(r.role === "Owner" ? await desk("location") : "");
       desk("printers").then(J).catch(flash);
     } else data = JSON.parse(localStorage.books || "null") || data;
+    display(false);
+    receipt(null);
     setDemo(id === "Demo");
     L([]);
     D(data);
@@ -334,6 +341,8 @@ function App() {
       )
     )
       return;
+    display(false);
+    receipt(null);
     let list = desk ? await desk("list") : [];
     C(list);
     D(null);
@@ -348,6 +357,24 @@ function App() {
       else await open();
     });
   }, []);
+  async function applyShift(op) {
+    if (busy.current) return false;
+    busy.current = true;
+    try {
+      const next = desk
+        ? await desk("shift", db.rev, op)
+        : shiftAction(db, op, username || "Demo", role);
+      if (!desk) localStorage.books = JSON.stringify(next);
+      D(next);
+      flash("Drawer updated");
+      return true;
+    } catch (e) {
+      flash(e);
+      return false;
+    } finally {
+      busy.current = false;
+    }
+  }
   async function applyFinance(op) {
     if (!owner || busy.current) return false;
     busy.current = true;
@@ -510,6 +537,7 @@ function App() {
         throw Error("Send the kitchen changes before checkout");
       let next = post(db, x);
       await save(next, x.kind, () => {
+        if (x.kind === "Sale" && showBill) receipt(next.docs[0]);
         X(blank());
         Q("");
         S(0);
@@ -698,13 +726,13 @@ function App() {
       },
     );
   }
-  function add(i) {
+  function add(i, quantity = 1) {
     if (x.kind === "Production" && !i.bom?.length)
       return flash("Choose a product with a bill of materials");
     if (cash.includes(x.kind)) return flash("Enter an amount on the right");
     let lines = x.lines.slice(),
       j = lines.findIndex((l) => l.id === i.id);
-    if (j >= 0) lines[j] = { ...lines[j], qty: +lines[j].qty + 1 };
+    if (j >= 0) lines[j] = { ...lines[j], qty: +lines[j].qty + quantity };
     else {
       j = lines.length;
       let { img, locations, lots, ...rest } = i;
@@ -714,7 +742,7 @@ function App() {
       }
       lines.push({
         ...rest,
-        qty: 1,
+        qty: quantity,
         price: [
           "Purchase",
           "Purchase return",
@@ -742,6 +770,67 @@ function App() {
     if (db) calc = calculate(production(x, items), s);
   } catch (e) {
     calc.error = e.message;
+  }
+  function customerBill() {
+    const empty = { name: s.name, lines: [], total: 0 };
+    if (page !== pos || x.kind !== "Sale" || calc.error) return empty;
+    const saved = !x.lines.length && lastSale;
+    if (!saved && !x.lines.length) return empty;
+    const bill = saved || calc;
+    return {
+      name: s.name,
+      saved: saved?.no || "",
+      total: bill.total,
+      tax: bill.tax,
+      discount: paise(saved ? saved.discount : x.discount),
+      paid: saved
+        ? saved.paid + saved.change
+        : x.method === "Credit"
+          ? 0
+          : x.paid === ""
+            ? null
+            : paise(x.paid),
+      lines: bill.lines.map((l) => ({
+        name: l.name,
+        qty: l.qty,
+        total: l.net + l.tax,
+      })),
+    };
+  }
+  async function toggleDisplay() {
+    try {
+      display(await desk("display", showBill ? "off" : "on", customerBill()));
+    } catch (e) {
+      flash(e);
+    }
+  }
+  effect(() => {
+    if (!lastSale) return;
+    if (x.lines.length || page !== pos) {
+      receipt(null);
+      return;
+    }
+    const t = setTimeout(() => receipt(null), 15000);
+    return () => clearTimeout(t);
+  }, [lastSale, x, page]);
+  effect(() => {
+    if (showBill && desk && db)
+      desk("display", "update", customerBill())
+        .then((ok) => {
+          if (!ok) display(false);
+        })
+        .catch(() => display(false));
+  }, [showBill, db, x, page, lastSale]);
+  function payVia(method) {
+    if (page !== pos || x.kind !== "Sale" || !x.lines.length) return;
+    X({
+      ...x,
+      method,
+      paid: "",
+      second: 0,
+      secondary: method === "UPI" ? "Cash" : "UPI",
+    });
+    modal("Payment");
   }
   const low = (i) => !i.service && i.stock <= (i.reorder ?? 5);
   const expires = (i) =>
@@ -794,6 +883,10 @@ function App() {
         ]
       : [];
   const keys: any = {
+    "Ctrl+g": ["Cash drawer", () => go("Drawer")],
+    "Ctrl+1": ["Pay by cash", () => payVia("Cash")],
+    "Ctrl+2": ["Pay by UPI", () => payVia("UPI")],
+    "Ctrl+3": ["Pay by card", () => payVia("Card")],
     F1: ["Keyboard shortcuts", () => modal("Keyboard")],
     F2: ["New sale", () => start()],
     F3: [
@@ -884,7 +977,7 @@ function App() {
       if (e.target.dataset.capture) {
         if (k === "Escape") return B("");
         e.preventDefault();
-        if (!e.repeat && /^(F([1-9]|1[0-2])|Ctrl\+[a-z])$/.test(k)) {
+        if (!e.repeat && /^(F([1-9]|1[0-2])|Ctrl\+[a-z123])$/.test(k)) {
           const target = e.target.dataset.capture,
             old = bindings[target] || target,
             other = Object.keys(keys).find((a) => (bindings[a] || a) === k),
@@ -931,7 +1024,10 @@ function App() {
       }
       if (
         popup &&
-        !(popup === "Payment" && ["F9", "Ctrl+Enter"].includes(k)) &&
+        !(
+          popup === "Payment" &&
+          ["F9", "Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+Enter"].includes(k)
+        ) &&
         !(popup === "Print preview" && ["Ctrl+p", "Ctrl+d"].includes(k)) &&
         k !== "Ctrl+s"
       )
@@ -1359,12 +1455,27 @@ function App() {
         id="search"
         placeholder={
           page === pos
-            ? "Scan barcode or search products"
+            ? "Scan code, 3*code or search"
             : "Search " + page.toLowerCase()
         }
         value={q}
         onChange={(e) => Q(e.target.value)}
         onKeyDown={(e) => {
+          if (e.key === "Enter" && page === pos && q.trim()) {
+            const match = q.trim().match(/^(\d+(?:\.\d{1,3})?)\*(.+)$/);
+            const exact = items.find((i) =>
+              [i.barcode, i.sku].includes(q.trim()),
+            );
+            if (exact) return add(exact);
+            if (match) {
+              const found = items.find((i) =>
+                [i.barcode, i.sku].includes(match[2]),
+              );
+              if (!found || !(+match[1] > 0) || +match[1] > 999999)
+                return flash("Check quantity and product code");
+              return add(found, +match[1]);
+            }
+          }
           if (e.key === "Enter" && page === pos && products.length)
             add(
               products.find((i) => [i.barcode, i.sku].includes(q)) ||
@@ -1567,6 +1678,23 @@ function App() {
     return (
       <div className="checkout">
         <div>
+          {x.kind === "Sale" && (
+            <div className="row counterTools">
+              <button onClick={() => go("Drawer")}>
+                <I.Wallet />
+                {activeShift(db)
+                  ? "Shift #" + activeShift(db).no
+                  : "Open shift"}{" "}
+                · Ctrl G
+              </button>
+              {desk && (
+                <button onClick={toggleDisplay}>
+                  <I.Monitor />
+                  {showBill ? "Hide display" : "Customer display"}
+                </button>
+              )}
+            </div>
+          )}
           {remittance ? (
             <article>
               <h3>
@@ -2439,6 +2567,19 @@ function App() {
           <h2>{M(calc.total)}</h2>
           {x.kind === "Sale" && (
             <div className="tabs">
+              {["Cash", "UPI", "Card"].map((m, j) => (
+                <button
+                  key={m}
+                  className={x.method === m ? "active" : ""}
+                  onClick={() => payVia(m)}
+                >
+                  {m} · Ctrl {j + 1}
+                </button>
+              ))}
+            </div>
+          )}
+          {x.kind === "Sale" && (
+            <div className="tabs">
               {[
                 ...new Set([
                   calc.total,
@@ -2877,7 +3018,7 @@ function App() {
                         ? "Manufacturing"
                         : "Restaurant")) && (
                     <small>
-                      {i === 2
+                      {p === "Sales"
                         ? "Business"
                         : p === "Manufacturing" || p === "Restaurant"
                           ? "Operations"
@@ -2949,7 +3090,17 @@ function App() {
                   })}
                 </span>
               </div>
-              {page === "Warehouses" ? (
+              {page === "Drawer" ? (
+                <Drawer
+                  db={db}
+                  user={username || "Demo"}
+                  owner={owner}
+                  apply={applyShift}
+                  Table={Table}
+                  csv={csv}
+                  back={() => go(pos)}
+                />
+              ) : page === "Warehouses" ? (
                 <Warehouses
                   db={db}
                   Form={Form}

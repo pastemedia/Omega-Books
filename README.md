@@ -1,4 +1,14 @@
-# Omega Books 1.6 · offline Windows billing preview
+# Omega Books 1.7 · offline Windows billing preview
+
+## Phase 9 · Checkout and drawer shifts
+
+Back up the company before upgrading. Shift tracking is optional. Earlier transactions stay outside new shifts. There is one software drawer per company. This release does not send hardware commands to a cash drawer.
+
+1. Press Ctrl+G to open Drawer. Enter the opening float in rupees and choose Open shift. The shift stays assigned to that staff login across restarts. Other logins cannot post sales, purchases, returns, receipts, expenses or supplier payments until the shift closes. Only the assigned operator can add or remove float. The owner can close an abandoned shift with a reason.
+2. At checkout, press F4 and scan a barcode or type a quantity followed by an asterisk and the exact SKU or barcode, such as 3*1001. Press Enter. Batch and serial checks still apply. Ctrl+1 selects cash, Ctrl+2 UPI and Ctrl+3 card. Each shortcut resets the tender to full payment and clears the previous split. Check the method and verify payment independently before Ctrl+Enter or F9. F8 opens payment without changing the current tender.
+3. Choose Customer display in the desktop checkout to open a separate window. The app prefers another monitor if present. Check the screen placement before serving customers. The display shows item quantities, amounts after discounts and tax, GST, total, tender and change or balance. A saved sale stays visible for up to 15 seconds. Leaving checkout clears the sale and signing out closes the window. Use Hide display to turn it off.
+4. Record safe drops and replenishments with reasons under Cash out and Cash in. These movements reconcile the drawer only. They do not create ledger transactions. Use the correct accounting documents for other payments. The drawer uses posting order regardless of document date. Net cash includes cash portions of split bills after change, refunds, purchases, receipts, expenses and supplier payments. Manual journals do not affect the drawer.
+5. Under Close shift, enter counted cash and review the variance against opening float plus net cash payments and drawer movements. Explain discrepancies before confirming. Select prior shifts for review, print or CSV export. The owner can review every shift. Other operators see their own closing history.
 
 ## Phase 8 · Batch and serial control
 
@@ -53,7 +63,7 @@ Settle or review held orders before upgrading. Older orders lack kitchen change 
 
 ## Start here
 
-Run Omega-Books-1.6-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
+Run Omega-Books-1.7-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
 
 Try Orbit Electronics in Demo. Click the company name at the bottom left, choose Create new company, enter a unique name and owner credentials. Keep your password safe. Each company has a separate set of records within one local SQLite file. Anyone with access to the Windows profile may be able to read these files. Use a protected Windows account and encrypted disk. Demo is open to all users.
 
@@ -82,6 +92,6 @@ New Manufacturer and Restaurant companies start with the matching module enabled
 
 ## Developer notes
 
-Use Node 24, npm ci, npm run build, npm run check and npm test. Start with Electron 41.5.0 pointing at app/. desktop.cjs runs an isolated Linux Electron test with the runtime in /tmp/e and an X display. test.cjs, tracking.test.cjs, warehouse.test.cjs, accounts.test.cjs and print.test.cjs expect a static server on 127.0.0.1:8844 serving app/ and /usr/bin/chromium. PDF tests require Poppler. Browser mode uses disposable local storage for UI testing only.
+Use Node 24, npm ci, npm run build, npm run check and npm test. Start with Electron 41.5.0 pointing at app/. desktop.cjs runs an isolated Linux Electron test with the runtime in /tmp/e and an X display. test.cjs, drawer.test.cjs, tracking.test.cjs, warehouse.test.cjs, accounts.test.cjs and print.test.cjs expect a static server on 127.0.0.1:8844 serving app/ and /usr/bin/chromium. PDF tests require Poppler. Browser mode uses disposable local storage for UI testing only.
 
 For Windows packaging, extract the official Electron 41.5.0 win32-x64 runtime to a clean directory, verify SHA256 80ca17147647872ddf2c5322e7aad198b67ab179954998eebc295316861ecd51, run node brand.mjs RUNTIME_DIRECTORY, then node manifest.mjs RUNTIME_DIRECTORY and makensis -DRUNTIME=RUNTIME_DIRECTORY setup.nsi on Linux with NSIS 3.11. The custom icon source is app/mark.svg. Microsoft Fluent Emoji illustrations and bundled dependency licenses are included in app/.

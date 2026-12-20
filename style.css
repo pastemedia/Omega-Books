@@ -856,3 +856,16 @@ output {
  body:not(:has(dialog[open])) > .labelSheet{display:block;font-size:0}
  .labelSheet>div{display:inline-block;vertical-align:top;break-inside:avoid}
 }
+.till article,.till .form{margin-bottom:16px}
+.drawerStats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}
+.drawerStats div{background:color-mix(in srgb,var(--accent) 7%,transparent);border-radius:14px;padding:16px}
+.drawerStats strong{display:block;font-size:21px;letter-spacing:-.04em;margin-top:7px}
+.counterTools{margin-bottom:12px;flex-wrap:wrap}
+.shiftPrint{display:none}
+@media print {
+ body:not(:has(dialog[open]))>.shiftPrint{display:block;color:black;background:white;padding:10mm;font-size:11pt}
+ .shiftPrint .scroll{overflow:visible;max-height:none}
+ .shiftPrint table{width:100%;table-layout:auto}
+ .shiftPrint :is(th,td){color:black;background:white;padding:5px;white-space:normal;overflow-wrap:anywhere;font-size:10pt}
+ .shiftPrint tr{break-inside:avoid}
+}

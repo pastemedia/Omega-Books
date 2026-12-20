@@ -19,6 +19,7 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 // model.ts
 var model_exports = {};
 __export(model_exports, {
+  activeShift: () => activeShift,
   available: () => available,
   balances: () => balances,
   blank: () => blank,
@@ -33,6 +34,7 @@ __export(model_exports, {
   fresh: () => fresh,
   groups: () => groups,
   gstWorking: () => gstWorking,
+  guardShift: () => guardShift,
   guardTable: () => guardTable,
   kitchenChanges: () => kitchenChanges,
   lotQty: () => lotQty,
@@ -46,8 +48,10 @@ __export(model_exports, {
   printPapers: () => printPapers,
   printThemes: () => printThemes,
   production: () => production,
+  reconcile: () => reconcile,
   reprice: () => reprice,
   rupeeWords: () => rupeeWords,
+  shiftAction: () => shiftAction,
   splitOrder: () => splitOrder,
   stockHistory: () => stockHistory,
   sum: () => sum,
@@ -1323,8 +1327,100 @@ function inventoryAction(db, a, item) {
     }
   };
 }
+function activeShift(db) {
+  const s = db?.shifts?.[0];
+  return s && !s.closed ? s : null;
+}
+function guardShift(db, user, kind) {
+  const shift = activeShift(db);
+  if (shift && shift.user !== user && ["Sale", "Purchase", "Sales return", "Purchase return", ...cash].includes(
+    kind
+  ))
+    throw Error(
+      "Drawer assigned to " + shift.user + ". Close that shift first."
+    );
+}
+function reconcile(db, shift) {
+  const end = shift.end ?? db.docs.length;
+  if (end > db.docs.length || end < shift.start || shift.start < 0)
+    throw Error("Invalid shift history");
+  const docs = db.docs.slice(db.docs.length - end, db.docs.length - shift.start).filter(
+    (d) => ["Sale", "Purchase", "Sales return", "Purchase return", ...cash].includes(
+      d.kind
+    )
+  );
+  const tenders = tenderTotals(docs);
+  const sales = sum(
+    docs,
+    (d) => d.kind === "Sale" ? d.total : d.kind === "Sales return" ? -d.total : 0
+  );
+  const movement = sum(shift.moves, (m) => m.amount);
+  const expected = shift.opening + tenders.Cash + movement;
+  if (!Number.isSafeInteger(expected)) throw Error("Invalid drawer balance");
+  return {
+    docs,
+    tenders,
+    sales,
+    movement,
+    expected,
+    variance: shift.counted == null ? null : shift.counted - expected
+  };
+}
+function shiftAction(db, op, user, role, now = Date.now()) {
+  const current = activeShift(db), shifts = db.shifts || [];
+  const amount = op.amount, note = String(op.note || "").trim();
+  if (!Number.isSafeInteger(amount) || amount < 0 || amount > 1e12 || note.length > 250)
+    throw Error("Check amount and note");
+  if (!current) {
+    if (op.type !== "open") throw Error("Open a shift first");
+    return {
+      ...db,
+      rev: db.rev + 1,
+      shifts: [
+        {
+          no: shifts.length + 1,
+          user,
+          opened: now,
+          start: db.docs.length,
+          opening: amount,
+          moves: []
+        },
+        ...shifts
+      ]
+    };
+  }
+  if (current.user !== user && !(op.type === "close" && role === "Owner"))
+    throw Error("Drawer assigned to " + current.user);
+  const { expected } = reconcile(db, current);
+  let next;
+  if (op.type === "close") {
+    if ((expected !== amount || current.user !== user) && !note)
+      throw Error("Explain the difference or owner override");
+    next = {
+      ...current,
+      closed: now,
+      closedBy: user,
+      end: db.docs.length,
+      counted: amount,
+      note
+    };
+  } else if (["in", "out"].includes(op.type)) {
+    if (!amount || !note) throw Error("Enter an amount and a reason");
+    if (op.type === "out" && amount > expected)
+      throw Error("Insufficient drawer cash");
+    next = {
+      ...current,
+      moves: [
+        { time: now, note, amount: op.type === "out" ? -amount : amount },
+        ...current.moves
+      ]
+    };
+  } else throw Error("Shift already open");
+  return { ...db, rev: db.rev + 1, shifts: [next, ...shifts.slice(1)] };
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
+  activeShift,
   available,
   balances,
   blank,
@@ -1339,6 +1435,7 @@ function inventoryAction(db, a, item) {
   fresh,
   groups,
   gstWorking,
+  guardShift,
   guardTable,
   kitchenChanges,
   lotQty,
@@ -1352,8 +1449,10 @@ function inventoryAction(db, a, item) {
   printPapers,
   printThemes,
   production,
+  reconcile,
   reprice,
   rupeeWords,
+  shiftAction,
   splitOrder,
   stockHistory,
   sum,

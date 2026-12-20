@@ -1,5 +1,7 @@
 const {
   post,
+  shiftAction,
+  guardShift,
   distribute,
   types,
   orderAction,
@@ -74,7 +76,14 @@ else
     w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     w.webContents.on("will-navigate", (e) => e.preventDefault());
     app.on("second-instance", () => w.focus());
-    let id, user, role;
+    let id, user, role, screenWindow;
+    function endDisplay() {
+      if (screenWindow && !screenWindow.isDestroyed()) screenWindow.destroy();
+      screenWindow = null;
+    }
+    w.on("closed", endDisplay);
+    w.webContents.on("render-process-gone", endDisplay);
+    w.webContents.on("did-start-loading", endDisplay);
     const get = () =>
       JSON.parse(
         db.prepare("select data from books where id=?").get(id)?.data || "null",
@@ -157,6 +166,7 @@ else
     }
     ipcMain.handle("desk", async (e, m, a, b, c, d) => {
       if (e.senderFrame !== w.webContents.mainFrame) throw Error("Denied");
+      if (m === "list" || m === "open") endDisplay();
       if (m === "list") {
         role = null;
         return db
@@ -193,6 +203,61 @@ else
         return { data: get(), role, user };
       }
       if (!role) throw Error("Sign in");
+      if (m === "display") {
+        if (a === "off") {
+          endDisplay();
+          return false;
+        }
+        if (a === "on" && !screenWindow) {
+          const { screen } = require("electron");
+          const other = screen
+            .getAllDisplays()
+            .find((d) => d.id !== screen.getDisplayMatching(w.getBounds()).id);
+          const win = new BrowserWindow({
+            width: 840,
+            height: 640,
+            ...(other ? other.workArea : {}),
+            autoHideMenuBar: true,
+            show: false,
+            webPreferences: {
+              preload: path.join(__dirname, "customer.cjs"),
+              sandbox: true,
+              contextIsolation: true,
+            },
+          });
+          screenWindow = win;
+          win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+          win.webContents.on("will-navigate", (e) => e.preventDefault());
+          win.on("closed", () => {
+            if (screenWindow === win) screenWindow = null;
+          });
+          await win.loadFile(path.join(__dirname, "customer.html"));
+          if (screenWindow === win) win.showInactive();
+        }
+        if (screenWindow) screenWindow.webContents.send("bill", b);
+        return !!screenWindow;
+      }
+      if (m === "shift") {
+        const old = get();
+        if (old.rev !== a) throw Error("Stale shift. Reopen company.");
+        const data = shiftAction(old, b, user, role);
+        daily();
+        transaction(() => {
+          db.prepare("update books set data=? where id=?").run(
+            JSON.stringify(data),
+            id,
+          );
+          log(
+            "Shift " +
+              data.shifts[0].no +
+              " · " +
+              b.type +
+              " · " +
+              b.amount / 100,
+          );
+        });
+        return data;
+      }
       if (m === "finance") {
         if (role !== "Owner") throw Error("Owner only");
         const old = get();
@@ -213,6 +278,7 @@ else
         const old = get();
         if (old.rev !== a)
           throw Error("Reopen the company to refresh this order");
+        if (b.type === "split") guardShift(old, user, "Sale");
         const next = orderAction(old, {
           ...b,
           id: crypto.randomUUID(),
@@ -254,6 +320,8 @@ else
         )
           throw Error("Owner only");
         const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+        if (!same(a.shifts, old.shifts)) throw Error("Use drawer controls");
+        guardShift(old, user, b);
         if (b === "Distribution") {
           if (role === "Cashier") throw Error("Cashier restriction");
           const expected = distribute(old, c);

@@ -1,0 +1,74 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none';style-src 'unsafe-inline'"
+    />
+    <title>Omega Books · Customer display</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        height: 100vh;
+        padding: 5vh 6vw;
+        background: #f4f6fa;
+        color: #172032;
+        font:
+          clamp(18px, 2.5vw, 36px) "Segoe UI",
+          sans-serif;
+        display: flex;
+        flex-direction: column;
+        gap: 3vh;
+        font-variant-numeric: tabular-nums;
+      }
+      header {
+        font-weight: 600;
+        color: #1967d2;
+      }
+      main {
+        flex: 1;
+        overflow: auto;
+      }
+      div,
+      footer {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 20px;
+        padding: 2vh 0;
+        border-bottom: 1px solid #dbe0e9;
+      }
+      span {
+        overflow-wrap: anywhere;
+      }
+      b {
+        white-space: nowrap;
+      }
+      footer {
+        background: #145dc6;
+        color: white;
+        border-radius: 22px;
+        padding: 3vh 3vw;
+        font-size: 4vw;
+      }
+      small {
+        white-space: pre-line;
+        line-height: 1.6;
+      }
+      h1 {
+        font-size: 6vw;
+        letter-spacing: -0.04em;
+      }
+    </style>
+  </head>
+  <body>
+    <header></header>
+    <main></main>
+    <small></small>
+    <footer></footer>
+  </body>
+</html>

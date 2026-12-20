@@ -49,11 +49,27 @@ const { _electron } = require("playwright-core"),
     await p.waitForSelector(".product");
     await p.keyboard.press("F2");
     await p.waitForSelector("#search");
+    await p.keyboard.press("Control+g");
+    await p.getByLabel("Opening float (₹)").waitFor();
+    await p.getByRole("button", { name: "Back to checkout" }).click();
+    const screenReady = app.waitForEvent("window", { timeout: 5000 });
+    await p.getByRole("button", { name: "Customer display" }).click();
+    const customer = await screenReady;
+    customer.setDefaultTimeout(4000);
+    await customer.getByText("Welcome").waitFor();
     await p.click(".product");
+    await customer.getByText(/× Test/).waitFor();
+    assert.equal(
+      await customer.evaluate(() => typeof window.desk),
+      "undefined",
+    );
+    await customer.screenshot({ path: "/tmp/customer.png" });
     await p.waitForSelector(".line");
     await p.keyboard.press("F9");
     await p.waitForTimeout(350);
     await p.waitForSelector(".invoice");
+    await customer.getByText("Thank you").waitFor();
+    await customer.close();
     const pdfFile = dir + "/test.pdf";
     await app.evaluate(({ dialog, BrowserWindow }, file) => {
       dialog.showSaveDialogSync = () => file;
@@ -266,6 +282,23 @@ const { _electron } = require("playwright-core"),
         .counts[0].delta,
       -1,
     );
+    const opened = await call("shift", current.rev, {
+      type: "open",
+      amount: 500,
+    });
+    await assert.rejects(
+      call("shift", current.rev, { type: "close", amount: 500 }),
+    );
+    await call("open", "Acme", "Clerk", "testing77");
+    await assert.rejects(
+      call("shift", opened.rev, { type: "close", amount: 500, note: "test" }),
+    );
+    await call("open", "Acme", "Owner", "secret77");
+    const done = await call("shift", opened.rev, {
+      type: "close",
+      amount: 500,
+    });
+    assert.equal(done.shifts[0].closedBy, "Owner");
     console.log("Desktop OK", folder);
   } finally {
     await app.close();

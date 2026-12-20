@@ -482,3 +482,61 @@ test("serial uniqueness across locations, quantities and returns", () => {
   const returned = post(sold, { ...sale, id: "return", kind: "Sales return" });
   assert.equal(lotQty(returned.items[0], "", "A"), 1);
 });
+const { shiftAction, reconcile, guardShift } = require("./app/logic.cjs");
+test("shift reconciles cash split, change, returns, expenses, transfers and freezes history", () => {
+  let d = shiftAction(
+    post(db, x),
+    { type: "open", amount: 5000 },
+    "A",
+    "Cashier",
+    1,
+  );
+  d = post(d, { ...x, id: "new", paid: 150, second: 18, secondary: "UPI" });
+  d = post(d, { ...blank("Sales return"), lines: x.lines });
+  d = post(d, { ...blank("Expense"), amount: 10 });
+  d = shiftAction(
+    d,
+    { type: "in", amount: 4000, note: "Float" },
+    "A",
+    "Cashier",
+    2,
+  );
+  d = shiftAction(
+    d,
+    { type: "out", amount: 500, note: "Drop" },
+    "A",
+    "Cashier",
+    3,
+  );
+  let r = reconcile(d, d.shifts[0]);
+  assert.equal(r.expected, 5700);
+  assert.equal(r.tenders.UPI, 1800);
+  assert.equal(r.sales, 0);
+  assert.equal(r.docs.length, 3);
+  assert.throws(() =>
+    shiftAction(d, { type: "close", amount: 5600 }, "A", "Cashier"),
+  );
+  d = shiftAction(
+    d,
+    { type: "close", amount: 5600, note: "Short" },
+    "A",
+    "Cashier",
+    4,
+  );
+  d = post(d, { ...x, id: "later" });
+  assert.equal(reconcile(d, d.shifts[0]).variance, -100);
+});
+test("cashier ownership, duplicate opens, invalid moves and owner recovery", () => {
+  const d = shiftAction(db, { type: "open", amount: 100 }, "A", "Cashier");
+  assert.throws(() => guardShift(d, "B", "Sale"));
+  assert.throws(() =>
+    shiftAction(d, { type: "open", amount: 100 }, "A", "Cashier"),
+  );
+  for (const amount of [-1, 0, 101, 0.1])
+    assert.throws(() =>
+      shiftAction(d, { type: "out", amount, note: "Drop" }, "A", "Cashier"),
+    );
+  const close = { type: "close", amount: 100, note: "Recovery" };
+  assert.throws(() => shiftAction(d, close, "B", "Cashier"));
+  assert.equal(shiftAction(d, close, "B", "Owner").shifts[0].closedBy, "B");
+});
