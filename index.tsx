@@ -1,0 +1,2168 @@
+import Papa from "papaparse";
+import React, { useState as state, useEffect as effect } from "react";
+import { createRoot } from "react-dom/client";
+import { QRCodeSVG } from "qrcode.react";
+import * as I from "lucide-react";
+import "@fontsource-variable/inter/index.css";
+import "./style.css";
+import {
+  date,
+  uid,
+  money as M,
+  paise,
+  sum,
+  types,
+  cash,
+  blank,
+  calculate,
+  post,
+  fresh,
+} from "./model";
+const desk = (window as any).desk,
+  $ = (s: string) => document.querySelector<HTMLElement>(s);
+const icons: any = {
+  Overview: I.LayoutDashboard,
+  "Point of sale": I.ScanLine,
+  Sales: I.ReceiptText,
+  Purchases: I.ShoppingBag,
+  Inventory: I.Package,
+  Parties: I.Users,
+  Payments: I.Wallet,
+  Expenses: I.Banknote,
+  Manufacturing: I.Factory,
+  Restaurant: I.Utensils,
+  Reports: I.ChartNoAxesCombined,
+  GST: I.Landmark,
+  Settings: I.Settings,
+};
+const pages = Object.keys(icons),
+  pos = pages[1],
+  papers = ["A4", "A5", "A4 landscape", "A5 landscape", "80 mm", "58 mm"],
+  templates = [
+    "Minimal",
+    "Classic GST",
+    "Modern",
+    "Compact",
+    "Premium",
+    "Retail POS",
+    "Restaurant",
+    "Kitchen ticket",
+  ],
+  methods = ["Cash", "UPI", "Card", "Bank", "Credit"];
+const filter = (a, q) =>
+  a.filter((v) =>
+    [
+      v.name,
+      v.sku,
+      v.barcode,
+      v.phone,
+      v.no,
+      v.person?.name,
+      v.kind,
+      v.category,
+    ]
+      .join(" ")
+      .toLowerCase()
+      .includes(q.trim().toLowerCase()),
+  );
+const time = (d) =>
+  new Date(d + "T12:00").toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+  });
+function Thumb({ i }) {
+  return (
+    <span className="thumb">
+      {i.img ? <img src={i.img} /> : i.service ? <I.Wrench /> : <I.Package />}
+    </span>
+  );
+}
+function Form({ v, set, fields }: any) {
+  return (
+    <div className="form">
+      {fields.map(([key, title, type = "text", more = {}]) => {
+        let attrs = {
+          value: v[key] ?? "",
+          onChange: (e) =>
+            set({
+              ...v,
+              [key]:
+                type === "checkbox"
+                  ? e.target.checked
+                  : type === "number"
+                    ? +e.target.value
+                    : e.target.value,
+            }),
+          ...more,
+        };
+        return (
+          <label key={key}>
+            {title}
+            {Array.isArray(type) ? (
+              <select {...attrs}>
+                {type.map((a) =>
+                  Array.isArray(a) ? (
+                    <option key={a[0]} value={a[0]}>
+                      {a[1]}
+                    </option>
+                  ) : (
+                    <option key={a}>{a}</option>
+                  ),
+                )}
+              </select>
+            ) : (
+              <input
+                min={type === "number" ? 0 : undefined}
+                step="any"
+                type={type}
+                checked={!!v[key]}
+                {...attrs}
+              />
+            )}
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+function Picture({ v, set, k = "img" }) {
+  return (
+    <label>
+      Upload image
+      <input
+        type="file"
+        accept="image/*"
+        onChange={(e) => {
+          const f = e.target.files[0];
+          if (!f) return;
+          let img = new Image();
+          img.onload = () => {
+            let c = document.createElement("canvas"),
+              r = Math.min(1, 320 / Math.max(img.width, img.height));
+            c.width = img.width * r;
+            c.height = img.height * r;
+            c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+            set({ ...v, [k]: c.toDataURL("image/webp", 0.9) });
+            URL.revokeObjectURL(img.src);
+          };
+          img.src = URL.createObjectURL(f);
+        }}
+      />
+    </label>
+  );
+}
+function Table({ heads, rows, click }: any) {
+  return (
+    <div className="scroll">
+      <table>
+        <thead>
+          <tr>
+            {heads.map((h) => (
+              <th key={h}>{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, i) => (
+            <tr
+              key={i}
+              tabIndex={click ? 0 : undefined}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") click?.(i);
+              }}
+              onClick={() => click?.(i)}
+            >
+              {row.map((v, j) => (
+                <td key={j}>{v}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {!rows.length && <p>No records yet</p>}
+    </div>
+  );
+}
+function csv(rows) {
+  let a = document.createElement("a");
+  a.href = URL.createObjectURL(
+    new Blob(
+      [
+        "\ufeff" +
+          rows
+            .map((r) =>
+              r
+                .map(
+                  (v) =>
+                    '"' +
+                    String(v ?? "")
+                      .replace(/^[=+@-]/, "'$&")
+                      .replaceAll('"', '""') +
+                    '"',
+                )
+                .join(","),
+            )
+            .join("\r\n"),
+      ],
+      { type: "text/csv" },
+    ),
+  );
+  a.download = "Omega Books-" + date() + ".csv";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+const delta = (d) =>
+  (({ Sale: 1, Purchase: -1, "Sales return": -1, "Purchase return": 1 })[
+    d.kind
+  ] || 0) *
+    (d.total - d.paid) +
+  (d.kind === "Receipt"
+    ? -d.total
+    : d.kind === "Supplier payment"
+      ? d.total
+      : 0);
+function App() {
+  const [maxList, more] = state(100);
+  const [prefs, G] = state<any>({}),
+    [compact, Z] = state(localStorage.density === "compact"),
+    [bindings, Y] = state(JSON.parse(localStorage.shortcuts || "{}"));
+  const [location, setLocation] = state("");
+  const [demo, setDemo] = state(false);
+  const [db, D] = state<any>(),
+    [page, P] = state("Overview"),
+    [popup, B] = state(""),
+    [q, Q] = state(""),
+    [x, X] = state(blank()),
+    [v, V] = state<any>({}),
+    [role, R] = state("Owner"),
+    [companies, C] = state<string[]>([]),
+    [selected, S] = state(0),
+    [view, W] = state("Grid"),
+    [category, A] = state("All"),
+    [msg, H] = state(""),
+    [theme, T] = state(localStorage.theme || "System"),
+    [printers, J] = state([]),
+    [period, U] = state(7),
+    [range, F] = state({ from: "", to: "" }),
+    [history, L] = state([]);
+  let timer = React.useRef<any>(null),
+    busy = React.useRef(false);
+  function flash(t) {
+    H(String(t.message || t));
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => H(""), 3600);
+  }
+  async function run(fn) {
+    try {
+      await fn();
+    } catch (e) {
+      flash(e);
+    }
+  }
+  async function open(id = "Demo", user = "Demo", pw = "", create = false) {
+    let data =
+      create || id === "Demo"
+        ? fresh(id === "Demo" ? "Orbit Electronics" : id, id === "Demo")
+        : undefined;
+    if (desk) {
+      let r = await desk("open", id, user, pw, data);
+      data = r.data;
+      R(r.role);
+      setLocation(r.role === "Owner" ? await desk("location") : "");
+      desk("printers").then(J).catch(flash);
+    } else data = JSON.parse(localStorage.books || "null") || data;
+    setDemo(id === "Demo");
+    L([]);
+    D(data);
+    B("");
+    P("Overview");
+    X(blank());
+    Q("");
+    A("All");
+    F({ from: "", to: "" });
+  }
+  async function login() {
+    let list = desk ? await desk("list") : [];
+    C(list);
+    D(null);
+    V({ company: list.find((i) => i !== "Demo") || "Demo", user: "Owner" });
+    B("Company");
+  }
+  effect(() => {
+    run(async () => {
+      if (desk && (await desk("list")).some((n) => n !== "Demo")) await login();
+      else await open();
+    });
+  }, []);
+  async function save(next, action, after = () => B("")) {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      next = { ...next, rev: db.rev + 1 };
+      if (desk) await desk("save", next, action);
+      else localStorage.books = JSON.stringify(next);
+      D(next);
+      after();
+      flash("Saved · " + action);
+    } catch (e) {
+      flash(e);
+    } finally {
+      busy.current = false;
+    }
+  }
+  const s = db?.settings || {},
+    items = db?.items || [],
+    docs = db?.docs || [],
+    parties = db?.parties || [],
+    owner = role === "Owner";
+  const focus = (id) =>
+    setTimeout(() => {
+      $(id)?.focus();
+      ($(id) as any)?.select?.();
+    }, 35);
+  function modal(name, obj: any = {}) {
+    V(obj);
+    B(name);
+  }
+  function go(p) {
+    more(100);
+    L([...history, page]);
+    P(p);
+    B("");
+    Q("");
+    A("All");
+    S(0);
+    if (p === pos) focus("#search");
+    if (p === "Settings") G({ ...s });
+  }
+  function start(k = "Sale", t = "") {
+    if (
+      (x.lines.length || x.amount) &&
+      !confirm("Replace current draft? Hold it first to keep it.")
+    )
+      return;
+    X({ ...blank(k), table: t });
+    go(pos);
+  }
+  function editItem(
+    i: any = {
+      id: uid(),
+      name: "",
+      price: 0,
+      stock: 0,
+      cost: 0,
+      rate: 18,
+      category: "General",
+      unit: "pcs",
+      bom: [],
+    },
+  ) {
+    modal("Item", {
+      ...i,
+      sell: i.price / 100,
+      buy: i.cost / 100,
+      bom: i.bom || [],
+    });
+  }
+  function editParty(i: any = { id: uid(), type: "Customer" }) {
+    modal("Party", i);
+  }
+  function preview(d) {
+    modal("Print preview", {
+      ...d,
+      paper: d.kind === "KOT" ? "80 mm" : d.settings.paper,
+      template:
+        d.kind === "KOT"
+          ? "Kitchen ticket"
+          : d.settings.template === "Kitchen ticket"
+            ? "Minimal"
+            : d.settings.template,
+    });
+  }
+  function commit(print = false) {
+    run(async () => {
+      let next = post(db, x);
+      await save(next, x.kind, () => {
+        X(blank());
+        Q("");
+        S(0);
+        B("");
+        if (print) preview(next.docs[0]);
+        else focus("#search");
+      });
+    });
+  }
+  function kitchen() {
+    if (!x.lines.length) return flash("Add items first");
+    run(async () => {
+      const d = post(db, {
+        ...x,
+        id: uid(),
+        kind: "KOT",
+        paid: "",
+        method: "Cash",
+        second: 0,
+        discount: 0,
+      });
+      d.held = [x, ...db.held.filter((h) => h.id !== x.id)];
+      await save(d, "KOT", () => {
+        preview(d.docs[0]);
+        X(blank());
+      });
+    });
+  }
+  function hold() {
+    try {
+      calculate(x, s);
+    } catch (e) {
+      return flash(e);
+    }
+    if (!x.lines.length && !x.amount) return flash("Add items first");
+    save(
+      { ...db, held: [x, ...db.held.filter((h) => h.id !== x.id)] },
+      "Hold",
+      () => {
+        X(blank());
+        B("");
+        focus("#search");
+      },
+    );
+  }
+  function add(i) {
+    if (cash.includes(x.kind)) return flash("Enter an amount on the right");
+    let lines = x.lines.slice(),
+      j = lines.findIndex((l) => l.id === i.id);
+    if (j >= 0) lines[j] = { ...lines[j], qty: +lines[j].qty + 1 };
+    else {
+      j = lines.length;
+      let { img, ...rest } = i;
+      lines.push({
+        ...rest,
+        qty: 1,
+        price: [
+          "Purchase",
+          "Purchase return",
+          "Purchase order",
+          "Production",
+        ].includes(x.kind)
+          ? i.cost
+          : i.price,
+      });
+    }
+    X({ ...x, lines });
+    S(j);
+    Q("");
+    focus("#search");
+  }
+  function line(j, values) {
+    let lines = x.lines.slice();
+    if (values) lines[j] = { ...lines[j], ...values };
+    else lines.splice(j, 1);
+    X({ ...x, lines });
+    S(Math.min(j, Math.max(0, lines.length - 1)));
+  }
+  let calc: any = { total: 0, tax: 0, subtotal: 0 };
+  try {
+    if (db) calc = calculate(x, s);
+  } catch (e) {
+    calc.error = e.message;
+  }
+  const products = filter(
+    page === pos || page === "Inventory" ? items : [],
+    q,
+  ).filter(
+    (i) =>
+      category === "All" ||
+      (category === "★" ? i.fav : i.category === category),
+  );
+  const commands =
+    popup === "Search"
+      ? [
+          ...pages.map((name) => ({ name, fn: () => go(name) })),
+          ...types.map((k) => ({ name: "New " + k, fn: () => start(k) })),
+          { name: "Print last bill", fn: () => docs[0] && preview(docs[0]) },
+          ...items.map((i) => ({
+            ...i,
+            fn: () => {
+              go(pos);
+              add(i);
+            },
+          })),
+          ...parties.map((i) => ({ ...i, fn: () => editParty(i) })),
+          ...docs.map((i) => ({
+            name: i.no + " " + (i.person?.name || ""),
+            fn: () => preview(i),
+          })),
+        ]
+      : [];
+  const keys: any = {
+    F1: ["Keyboard shortcuts", () => modal("Keyboard")],
+    F2: ["New sale", () => start()],
+    F3: [
+      "Customer",
+      () => {
+        go(pos);
+        focus("#party");
+      },
+    ],
+    F4: [
+      "Find product",
+      () => {
+        go(pos);
+        focus("#search");
+      },
+    ],
+    F5: ["Quantity", () => focus("#qty" + selected)],
+    F6: ["Hold", hold],
+    F7: ["Recall", () => modal("Held bills")],
+    F8: ["Payment", () => modal("Payment")],
+    F9: ["Save & print", () => commit(true)],
+    F10: ["Discount", () => focus("#discount")],
+    F11: [
+      "Full screen",
+      () =>
+        document.fullscreenElement
+          ? document.exitFullscreen()
+          : document.documentElement.requestFullscreen(),
+    ],
+    F12: ["Print settings", () => go("Settings")],
+    "Ctrl+k": ["Search", () => modal("Search", { query: "" })],
+    "Ctrl+b": ["Sidebar", () => document.body.classList.toggle("mini")],
+    "Ctrl+,": ["Settings", () => go("Settings")],
+    "Ctrl+f": [
+      "Find",
+      () => ($("#search") ? focus("#search") : modal("Search", { query: "" })),
+    ],
+    "Ctrl+n": ["New", () => create()],
+    "Ctrl+s": [
+      "Save",
+      () => (page === pos ? hold() : $("form #submit")?.click()),
+    ],
+    "Ctrl+p": [
+      "Print",
+      () =>
+        popup === "Print preview" ? printing() : docs[0] && preview(docs[0]),
+    ],
+    "Ctrl+d": [
+      "Duplicate",
+      () => {
+        let d = popup === "Print preview" ? v : docs[0];
+        if (d) {
+          X({
+            ...blank(d.kind),
+            party: d.party,
+            lines: d.lines,
+            discount: d.discount,
+            note: d.note,
+            inter: d.inter,
+            amount: d.amount,
+          });
+          go(pos);
+        }
+      },
+    ],
+    "Ctrl+Enter": ["Finalize", () => commit()],
+  };
+  effect(() => {
+    function key(e) {
+      if (!db) return;
+      let k =
+        (e.ctrlKey ? "Ctrl+" : "") +
+        (e.key.length === 1 ? e.key.toLowerCase() : e.key);
+      if (e.target.dataset.capture) {
+        if (k === "Escape") return B("");
+        e.preventDefault();
+        if (!e.repeat && /^(F([1-9]|1[0-2])|Ctrl\+[a-z])$/.test(k)) {
+          const target = e.target.dataset.capture,
+            old = bindings[target] || target,
+            other = Object.keys(keys).find((a) => (bindings[a] || a) === k),
+            next = { ...bindings, [target]: k };
+          if (other) next[other] = old;
+          Y(next);
+          localStorage.shortcuts = JSON.stringify(next);
+        }
+        return;
+      }
+      const matched = Object.keys(keys).find((a) => (bindings[a] || a) === k);
+      if (matched) k = matched;
+      else if (keys[k]) return;
+      if (k === "Escape") {
+        if (popup) B("");
+        else if (q) Q("");
+        else go("Overview");
+        return;
+      }
+      if (e.altKey && e.key === "ArrowLeft") {
+        const p = history.at(-1);
+        if (p) {
+          go(p);
+          L(history.slice(0, -1));
+        }
+        return;
+      }
+      if (
+        ["ArrowUp", "ArrowDown"].includes(k) &&
+        !["SELECT", "TEXTAREA"].includes(e.target.tagName) &&
+        e.target.type !== "number"
+      ) {
+        let a = Array.from(
+          document.querySelectorAll<HTMLElement>(
+            popup ? "dialog .result" : "main .product, main tr[tabindex]",
+          ),
+        );
+        if (a.length) {
+          e.preventDefault();
+          let i = a.indexOf(e.target);
+          a[(i + (k === "ArrowUp" ? -1 : 1) + a.length) % a.length].focus();
+          return;
+        }
+      }
+      if (
+        popup &&
+        !(popup === "Payment" && ["F9", "Ctrl+Enter"].includes(k)) &&
+        !(popup === "Print preview" && ["Ctrl+p", "Ctrl+d"].includes(k)) &&
+        k !== "Ctrl+s"
+      )
+        return;
+      if (keys[k]) {
+        e.preventDefault();
+        if (
+          ["F5", "F6", "F8", "F9", "F10", "Ctrl+Enter"].includes(k) &&
+          page !== pos
+        )
+          return;
+        if (!e.repeat) keys[k][1]();
+        return;
+      }
+      if (
+        k === "Enter" &&
+        e.target.tagName === "INPUT" &&
+        e.target.id !== "search" &&
+        !popup &&
+        !e.target.form
+      ) {
+        e.preventDefault();
+        let inputs = Array.from(
+          document.querySelectorAll<HTMLElement>("main input,main select"),
+        );
+        inputs[inputs.indexOf(e.target) + 1]?.focus();
+      }
+      if (
+        page === pos &&
+        !popup &&
+        !["SELECT", "INPUT", "TEXTAREA"].includes(e.target.tagName) &&
+        x.lines[selected]
+      ) {
+        if (k === "Delete") line(selected, null);
+        if (["+", "-"].includes(k))
+          line(selected, {
+            qty: Math.max(1, +x.lines[selected].qty + (k === "+" ? 1 : -1)),
+          });
+      }
+    }
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+  effect(() => {
+    if (popup) {
+      let d = document.querySelector("dialog");
+      d?.showModal();
+      $("dialog input:not([type=checkbox]),dialog .result")?.focus();
+    }
+  }, [popup]);
+  const map: any = {
+    Purchases: ["Purchase", "Purchase order", "Purchase return"],
+    Sales: [
+      "Sale",
+      "Quotation",
+      "Proforma",
+      "Delivery challan",
+      "Sales return",
+    ],
+    Expenses: ["Expense"],
+    Payments: ["Receipt", "Supplier payment"],
+    Manufacturing: ["Production"],
+    Restaurant: ["KOT"],
+  };
+  function create() {
+    if (page === "Inventory") editItem();
+    else if (page === "Parties") editParty();
+    else start(map[page]?.[0] || "Sale");
+  }
+  async function printing(pdf = false) {
+    await run(async () => {
+      if (desk)
+        await desk(
+          pdf ? "pdf" : "print",
+          v.kind === "KOT"
+            ? s.kitchen
+            : /mm/.test(v.paper)
+              ? s.thermal
+              : s.printer,
+        );
+      else window.print();
+    });
+  }
+  const records = filter(docs, q).filter(
+    (d) =>
+      (!map[page] || map[page].includes(d.kind)) &&
+      (!range.from || d.date >= range.from) &&
+      (!range.to || d.date <= range.to),
+  );
+  function table(a) {
+    return (
+      <Table
+        heads={["Document", "Party", "Date", "Status", "Amount"]}
+        rows={a.map((d) => [
+          <>
+            <b>{d.no}</b>
+            <small>{d.kind}</small>
+          </>,
+          d.person?.name || "Walk-in",
+          time(d.date),
+          <em className={d.total > d.paid ? "due" : ""}>
+            {[
+              "Quotation",
+              "Delivery challan",
+              "KOT",
+              "Proforma",
+              "Purchase order",
+              "Production",
+              "Adjustment",
+            ].includes(d.kind)
+              ? "Issued"
+              : d.total > d.paid
+                ? d.paid
+                  ? "Partial"
+                  : "Unpaid"
+                : "Paid"}
+          </em>,
+          <b>{M(d.total)}</b>,
+        ])}
+        click={(i) => preview(a[i])}
+      />
+    );
+  }
+  const today = date(),
+    sales = docs.filter((d) => d.kind === "Sale"),
+    now = sales.filter((d) => d.date === today);
+  function overview() {
+    const totals = new Map();
+    for (const d of sales)
+      for (const l of d.lines) {
+        const t = totals.get(l.id) || { count: 0, revenue: 0 };
+        t.count += l.qty;
+        t.revenue += l.net + l.tax;
+        totals.set(l.id, t);
+      }
+    const top = items
+      .filter((i) => totals.has(i.id))
+      .map((i) => ({ ...i, ...totals.get(i.id) }))
+      .filter((i) => i.count)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+    let days = Array.from({ length: period }, (_, i) => {
+      let dt = new Date();
+      dt.setDate(dt.getDate() + 1 - period + i);
+      let day = date(dt);
+      return {
+        day,
+        val: sum(
+          sales.filter((d) => d.date === day),
+          (d) => d.total,
+        ),
+      };
+    });
+    let max = Math.max(
+        10000,
+        Math.ceil(Math.max(...days.map((d) => d.val)) / 400000) * 400000,
+      ),
+      step = 680 / (period - 1),
+      points = days.map(({ val }, i) => [i * step, 164 - (val / max) * 156]),
+      path = points
+        .map(([x, y], i) =>
+          i
+            ? "C" +
+              (x - step / 2) +
+              " " +
+              points[i - 1][1] +
+              " " +
+              (x - step / 2) +
+              " " +
+              y +
+              " " +
+              x +
+              " " +
+              y
+            : "M0 " + y,
+        )
+        .join(" ");
+    return (
+      <>
+        <div className="stats">
+          {[
+            [
+              "Today's sales",
+              sum(now, (d) => d.total),
+              I.TrendingUp,
+              "#007aff",
+              now.length + " invoices",
+            ],
+            [
+              "Money in",
+              sum(
+                docs.filter(
+                  (d) =>
+                    d.date === today && ["Receipt", "Sale"].includes(d.kind),
+                ),
+                (d) => d.paid,
+              ),
+              I.ArrowDownLeft,
+              "#00986d",
+              "Received today",
+            ],
+            [
+              "Receivables",
+              sum(parties, (p) =>
+                Math.max(
+                  0,
+                  sum(
+                    docs.filter((d) => d.party === p.id),
+                    delta,
+                  ),
+                ),
+              ),
+              I.Clock3,
+              "#e58a09",
+              "All outstanding",
+            ],
+            [
+              "Stock value",
+              sum(
+                items.filter((i) => !i.service),
+                (i) => Math.round(i.stock * i.cost),
+              ),
+              I.Boxes,
+              "#8750df",
+              items.filter((i) => !i.service && i.stock <= 5).length +
+                " low stock",
+            ],
+          ].map(([title, n, Icon, color, hint]: any, i) => (
+            <button
+              key={i}
+              onClick={() =>
+                go(["Sales", "Payments", "Parties", "Inventory"][i])
+              }
+            >
+              <div className="row">
+                <span
+                  className="badge"
+                  style={{ color, background: color + "15" }}
+                >
+                  <Icon size={19} />
+                </span>
+                {title}
+              </div>
+              <strong>{M(n)}</strong>
+              <small>{hint}</small>
+            </button>
+          ))}
+        </div>
+        <div className="dash">
+          <div>
+            <article>
+              <div className="row">
+                <h3>Sales overview</h3>
+                <select value={period} onChange={(e) => U(+e.target.value)}>
+                  {[7, 14, 30].map((i) => (
+                    <option key={i} value={i}>
+                      Last {i} days
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <strong>{M(sum(days, (d) => d.val))}</strong>
+              <div className="graph">
+                <div>
+                  {[4, 3, 2, 1, 0].map((n) => (
+                    <small key={n}>
+                      {(max * n) / 400 >= 1000
+                        ? "₹" + (max * n) / 400000 + "k"
+                        : M((max * n) / 4)}
+                    </small>
+                  ))}
+                </div>
+                <svg viewBox="0 0 680 173" preserveAspectRatio="none">
+                  <defs>
+                    <linearGradient id="a" x1="0" x2="0" y1="0" y2="1">
+                      <stop stopColor="#007aff" stopOpacity=".26" />
+                      <stop
+                        offset="100%"
+                        stopColor="#007aff"
+                        stopOpacity=".01"
+                      />
+                    </linearGradient>
+                  </defs>
+                  {[8, 47, 86, 125, 164].map((y) => (
+                    <path
+                      key={y}
+                      d={"M0 " + y + "H680"}
+                      stroke="var(--border)"
+                      strokeDasharray="5 5"
+                    />
+                  ))}
+                  <path d={path + " V164 H0 Z"} fill="url(#a)" />
+                  <path
+                    d={path}
+                    stroke="#087aff"
+                    strokeWidth="3.5"
+                    fill="none"
+                  />
+                  {points.map(([x, y], i) => (
+                    <circle
+                      key={i}
+                      cx={x}
+                      cy={y}
+                      r={period === 7 ? 4 : 2}
+                      fill="white"
+                      stroke="#087aff"
+                      strokeWidth="2.5"
+                    >
+                      <title>
+                        {time(days[i].day)} · {M(days[i].val)}
+                      </title>
+                    </circle>
+                  ))}
+                </svg>
+                <footer>
+                  {days
+                    .filter((_, i) => i % Math.ceil(period / 7) === 0)
+                    .map((d) => (
+                      <small key={d.day}>{time(d.day)}</small>
+                    ))}
+                </footer>
+              </div>
+            </article>
+            <article>
+              <div className="row">
+                <h3>Recent transactions</h3>
+                <button className="link" onClick={() => go("Reports")}>
+                  View all <I.ArrowRight />
+                </button>
+              </div>
+              {table(docs.slice(0, 6))}
+            </article>
+          </div>
+          <div>
+            <article>
+              <h3>Quick actions</h3>
+              <div className="quick">
+                {[
+                  ["New sale", I.ReceiptText, () => start()],
+                  ["Purchase", I.ShoppingBag, () => start("Purchase")],
+                  ["Add item", I.PackagePlus, () => editItem()],
+                  ["Receive", I.Wallet, () => start("Receipt")],
+                ].map(([t, Icon, fn]: any) => (
+                  <button key={t} onClick={fn}>
+                    <Icon />
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </article>
+            <article>
+              <div className="row">
+                <h3>Top products</h3>
+                <button className="link" onClick={() => go("Inventory")}>
+                  View all
+                </button>
+              </div>
+              {top.map((i) => (
+                <button
+                  className="top"
+                  key={i.id}
+                  onClick={() => {
+                    go(pos);
+                    add(i);
+                  }}
+                >
+                  <Thumb i={i} />
+                  <span>
+                    {i.name}
+                    <small>{i.count} sold</small>
+                  </span>
+                  <b>{M(i.revenue)}</b>
+                </button>
+              ))}
+              {!top.length && <p>No sales yet</p>}
+            </article>
+          </div>
+        </div>
+      </>
+    );
+  }
+  const search = (
+    <div className="search">
+      <I.Search />
+      <input
+        id="search"
+        placeholder={
+          page === pos
+            ? "Scan barcode or search products"
+            : "Search " + page.toLowerCase()
+        }
+        value={q}
+        onChange={(e) => Q(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && page === pos && products.length)
+            add(
+              products.find((i) => [i.barcode, i.sku].includes(q)) ||
+                products[0],
+            );
+        }}
+      />
+      <kbd>{page === pos ? "F4" : "Ctrl F"}</kbd>
+    </div>
+  );
+  const columns = [
+    "name",
+    "sku",
+    "barcode",
+    "category",
+    "price",
+    "cost",
+    "stock",
+    "unit",
+    "rate",
+    "hsn",
+    "warehouse",
+    "batch",
+    "expiry",
+  ];
+  async function importItems(file) {
+    if (!file) return;
+    const result = Papa.parse(await file.text(), {
+      header: true,
+      skipEmptyLines: "greedy",
+    });
+    if (
+      result.errors.length ||
+      !["name", "price", "sku"].every((k) => result.meta.fields.includes(k))
+    )
+      throw Error("Check CSV. Use exported headers.");
+    const ids = new Set(
+      items.flatMap((i) => [i.sku, i.barcode]).filter(Boolean),
+    );
+    const imported = result.data.map((row, j) => {
+      const i: any = { id: uid() };
+      for (const k of columns) i[k] = String(row[k] || "").trim();
+      for (const k of ["price", "cost", "rate", "stock"]) {
+        i[k] = Number(i[k]);
+        if (!Number.isFinite(i[k]) || i[k] < 0)
+          throw Error("Invalid " + k + " at row " + (j + 2));
+      }
+      if (
+        !i.name ||
+        !i.sku ||
+        ids.has(i.sku) ||
+        (i.barcode && ids.has(i.barcode)) ||
+        i.rate > 100
+      )
+        throw Error("Duplicate code or invalid entry at row " + (j + 2));
+      ids.add(i.sku);
+      if (i.barcode) ids.add(i.barcode);
+      return { ...i, price: paise(i.price), cost: paise(i.cost) };
+    });
+    if (imported.length && confirm("Add " + imported.length + " products?"))
+      await save({ ...db, items: [...items, ...imported] }, "Inventory");
+  }
+  function catalogue() {
+    return (
+      <>
+        <div className="row">
+          {search}
+          {page === "Inventory" && (
+            <>
+              <button
+                onClick={() =>
+                  csv([
+                    columns,
+                    ...products.map((i) =>
+                      columns.map((k) =>
+                        ["price", "cost"].includes(k) ? i[k] / 100 : i[k],
+                      ),
+                    ),
+                  ])
+                }
+              >
+                Export CSV
+              </button>
+              <button onClick={() => $("#import")?.click()}>Import CSV</button>
+              <input
+                hidden
+                id="import"
+                type="file"
+                accept=".csv"
+                onChange={(e) => {
+                  const file = e.target.files[0];
+                  e.target.value = "";
+                  run(() => importItems(file));
+                }}
+              />
+            </>
+          )}
+          {["Grid", "List", "Table"].map((n, i) => {
+            let Icon = [I.LayoutGrid, I.List, I.Table2][i];
+            return (
+              <button
+                key={i}
+                title={n}
+                className={view === n ? "active" : ""}
+                onClick={() => W(n)}
+              >
+                <Icon />
+              </button>
+            );
+          })}
+        </div>
+        <div className="tabs">
+          {[
+            "All",
+            "★",
+            ...new Set<string>(items.map((i) => i.category).filter(Boolean)),
+          ].map((n) => (
+            <button
+              key={n}
+              className={category === n ? "active" : ""}
+              onClick={() => A(n)}
+            >
+              {n}
+            </button>
+          ))}
+        </div>
+        {view === "Table" ? (
+          <Table
+            heads={["SKU", "Product", "Stock", "Price"]}
+            rows={products
+              .slice(0, maxList)
+              .map((i) => [i.sku, i.name, i.stock, M(i.price)])}
+            click={(j) =>
+              page === pos ? add(products[j]) : editItem(products[j])
+            }
+          />
+        ) : (
+          <div className={view === "List" ? "list" : "grid"}>
+            {products.slice(0, maxList).map((i) => (
+              <button
+                className="product"
+                key={i.id}
+                onClick={() => (page === pos ? add(i) : editItem(i))}
+              >
+                <Thumb i={i} />
+                <b>
+                  {i.fav ? "★ " : ""}
+                  {i.name}
+                </b>
+                <small>
+                  {i.service ? "Service" : i.stock + " " + i.unit} · {i.sku}
+                </small>
+                <b className="blue">{M(i.price)}</b>
+              </button>
+            ))}
+          </div>
+        )}
+        {products.length > maxList && (
+          <button onClick={() => more(maxList + 100)}>Show more</button>
+        )}
+      </>
+    );
+  }
+  const party = [["", "Walk-in"], ...parties.map((i) => [i.id, i.name])];
+  function checkout() {
+    return (
+      <div className="checkout">
+        <div>{catalogue()}</div>
+        <article>
+          <div className="row">
+            <select value={x.kind} onChange={(e) => start(e.target.value)}>
+              {types.map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+            <button title="Hold F6" onClick={hold}>
+              <I.Pause /> F6
+            </button>
+            <button onClick={() => modal("Held bills")}>
+              <I.History /> {db.held.length}
+            </button>
+          </div>
+          <Form
+            v={x}
+            set={X}
+            fields={[
+              ["party", "Party · F3", party, { id: "party" }],
+              ["date", "Date", "date"],
+              ["table", "Table / reference"],
+              ["note", "Notes"],
+              ["inter", "Interstate", "checkbox"],
+              ...(x.kind === "Production"
+                ? [["waste", "Wastage %", "number"]]
+                : x.kind === "Adjustment"
+                  ? [["reduce", "Reduce stock", "checkbox"]]
+                  : []),
+            ]}
+          />
+          {cash.includes(x.kind) ? (
+            <Form v={x} set={X} fields={[["amount", "Amount ₹", "number"]]} />
+          ) : (
+            <>
+              {x.lines.map((l, j) => (
+                <div
+                  key={l.id}
+                  tabIndex={0}
+                  onFocus={() => S(j)}
+                  className={"line " + (selected === j ? "chosen" : "")}
+                >
+                  <b>{l.name}</b>
+                  <div className="row">
+                    <input
+                      aria-label="Quantity"
+                      id={"qty" + j}
+                      type="number"
+                      value={l.qty}
+                      onChange={(e) => line(j, { qty: +e.target.value })}
+                    />
+                    ×
+                    <input
+                      aria-label="Price"
+                      type="number"
+                      value={l.price / 100}
+                      onChange={(e) =>
+                        line(j, { price: paise(e.target.value) })
+                      }
+                    />
+                    <b>{M(Math.round(l.price * l.qty))}</b>
+                    <button title="Remove" onClick={() => line(j, null)}>
+                      <I.X />
+                    </button>
+                  </div>
+                </div>
+              ))}
+              {!x.lines.length && <p>Add products to begin</p>}
+              <div className="row">
+                Subtotal <b>{M(calc.subtotal)}</b>
+              </div>
+              <div className="row">
+                Discount · F10
+                <input
+                  id="discount"
+                  type="number"
+                  value={x.discount}
+                  onChange={(e) => X({ ...x, discount: e.target.value })}
+                />
+              </div>
+              <div className="row">
+                GST {s.inclusive ? "(included)" : ""}
+                <b>{M(calc.tax)}</b>
+              </div>
+            </>
+          )}
+          {x.kind === "Sale" && (
+            <button onClick={kitchen}>
+              <I.Utensils />
+              Kitchen ticket & hold
+            </button>
+          )}
+          <h2 className="row">
+            Total <span>{calc.error || M(calc.total)}</span>
+          </h2>
+          <div className="row">
+            <button onClick={() => commit(true)}>Save & print · F9</button>
+            <button className="primary" onClick={() => modal("Payment")}>
+              Payment · F8
+            </button>
+          </div>
+        </article>
+      </div>
+    );
+  }
+  function reports() {
+    let a =
+      page === "GST"
+        ? records.filter((d) =>
+            ["Sale", "Purchase", "Sales return", "Purchase return"].includes(
+              d.kind,
+            ),
+          )
+        : records;
+    let net = (k) =>
+      sum(
+        a.filter((d) => d.kind === k),
+        (d) => d.total,
+      );
+    return (
+      <article>
+        <div className="row">
+          {search}
+          <button
+            onClick={() =>
+              csv([
+                [
+                  "Number",
+                  "Type",
+                  "Date",
+                  "Party",
+                  "GSTIN",
+                  "Net",
+                  "CGST",
+                  "SGST",
+                  "IGST",
+                  "Total",
+                  "Paid",
+                  "Method",
+                ],
+                ...a.map((d) => [
+                  d.no,
+                  d.kind,
+                  d.date,
+                  d.person?.name,
+                  d.person?.gst,
+                  d.net / 100,
+                  d.cgst / 100,
+                  d.sgst / 100,
+                  d.igst / 100,
+                  d.total / 100,
+                  d.paid / 100,
+                  d.method,
+                ]),
+              ])
+            }
+          >
+            <I.Download /> CSV
+          </button>
+        </div>
+        <Form
+          v={range}
+          set={F}
+          fields={[
+            ["from", "From", "date"],
+            ["to", "To", "date"],
+          ]}
+        />
+        <div className="tabs">
+          {map[page]?.map((k) => (
+            <button key={k} onClick={() => start(k)}>
+              + {k}
+            </button>
+          ))}
+        </div>
+        {page === "Reports" && (
+          <p>
+            Net sales {M(net("Sale") - net("Sales return"))} · Purchases{" "}
+            {M(net("Purchase") - net("Purchase return"))} · Expenses{" "}
+            {M(net("Expense"))} · Gross profit{" "}
+            {M(
+              sum(
+                a,
+                (d) =>
+                  (d.kind === "Sale" ? 1 : d.kind === "Sales return" ? -1 : 0) *
+                  (d.net - sum(d.lines, (l) => Math.round(l.cost * l.qty))),
+              ),
+            )}
+          </p>
+        )}
+        {page === "GST" && (
+          <>
+            <p>Preparation only · Verify before filing</p>
+            <Table
+              heads={["Type", "Taxable", "CGST", "SGST", "IGST"]}
+              rows={["Sale", "Sales return", "Purchase", "Purchase return"].map(
+                (k) => [
+                  k,
+                  ...["net", "cgst", "sgst", "igst"].map((key) =>
+                    M(
+                      sum(
+                        a.filter((d) => d.kind === k),
+                        (d) => d[key],
+                      ),
+                    ),
+                  ),
+                ],
+              )}
+            />
+            <button
+              onClick={() =>
+                csv([
+                  ["Type", "Document", "HSN/SAC", "Rate", "Net", "GST"],
+                  ...a.flatMap((d) =>
+                    d.lines.map((l) => [
+                      d.kind,
+                      d.no,
+                      l.hsn,
+                      l.rate,
+                      l.net / 100,
+                      l.tax / 100,
+                    ]),
+                  ),
+                ])
+              }
+            >
+              HSN/SAC export
+            </button>
+          </>
+        )}
+        {table(a)}
+      </article>
+    );
+  }
+  function settings() {
+    let v = prefs,
+      V = G;
+    let devices = [["", "Ask each time"], ...printers.map((n) => [n, n])];
+    return (
+      <article>
+        <h3>Appearance</h3>
+        <div className="tabs">
+          <button
+            onClick={() => {
+              Z(!compact);
+              localStorage.density = compact ? "regular" : "compact";
+            }}
+          >
+            Density · {compact ? "Compact" : "Regular"}
+          </button>
+          <button onClick={keys.F1[1]}>Keyboard shortcuts</button>
+        </div>
+        <div className="tabs">
+          {["System", "Light", "Dark"].map((n) => (
+            <button
+              key={n}
+              className={theme === n ? "active" : ""}
+              onClick={() => {
+                T(n);
+                localStorage.theme = n;
+              }}
+            >
+              {n}
+            </button>
+          ))}
+        </div>
+        {owner && (
+          <>
+            <h3>Company & billing</h3>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                save({ ...db, settings: v }, "Settings");
+              }}
+            >
+              <Form
+                v={v}
+                set={V}
+                fields={[
+                  ["name", "Business name", "text", { required: true }],
+                  [
+                    "industry",
+                    "Business type",
+                    [
+                      "Retail",
+                      "Restaurant",
+                      "Manufacturer",
+                      "Services",
+                      "Wholesale",
+                    ],
+                  ],
+                  ["address", "Address"],
+                  ["state", "State"],
+                  ["gst", "GSTIN"],
+                  ["tax", "Tax scheme", ["Regular", "Composition", "Non-GST"]],
+                  ["inclusive", "Prices include tax", "checkbox"],
+                  [
+                    "irn",
+                    "Require external IRN for registered customers",
+                    "checkbox",
+                  ],
+                  ["paper", "Paper", papers],
+                  ["template", "Template", templates],
+                  ["upi", "UPI ID"],
+                  ["bank", "Bank details"],
+                  ["terms", "Footer"],
+                  ["printer", "Invoice printer", devices],
+                  ["thermal", "Thermal printer", devices],
+                  ["kitchen", "Kitchen printer", devices],
+                ]}
+              />
+              <Picture v={v} set={V} k="logo" />
+              <Picture v={v} set={V} k="signature" />
+              <div className="grid">
+                {templates.map((t) => (
+                  <button
+                    type="button"
+                    key={t}
+                    className={v.template === t ? "active" : ""}
+                    onClick={() => V({ ...v, template: t })}
+                  >
+                    <I.FileText />
+                    {t}
+                  </button>
+                ))}
+              </div>
+              <button id="submit" className="primary">
+                Save settings
+              </button>
+            </form>
+            {desk && (
+              <>
+                <h3>Security & data</h3>
+                <p>Company records and daily backups · {location}</p>
+                <div className="tabs">
+                  <button onClick={() => modal("Staff", { role: "Cashier" })}>
+                    Add staff
+                  </button>
+                  <button
+                    onClick={() =>
+                      run(async () =>
+                        modal("Audit", { rows: await desk("log") }),
+                      )
+                    }
+                  >
+                    Audit log
+                  </button>
+                  <button
+                    onClick={() =>
+                      run(async () => {
+                        if (await desk("backup")) flash("Backup saved");
+                      })
+                    }
+                  >
+                    Back up
+                  </button>
+                  <button
+                    onClick={() =>
+                      run(async () => {
+                        if (
+                          confirm("Replace current company data from a backup?")
+                        ) {
+                          let n = await desk("restore");
+                          if (n) {
+                            D(n);
+                            X(blank());
+                            go("Overview");
+                          }
+                        }
+                      })
+                    }
+                  >
+                    Restore
+                  </button>
+                </div>
+              </>
+            )}
+          </>
+        )}
+      </article>
+    );
+  }
+  function submit(e) {
+    e.preventDefault();
+    run(async () => {
+      if (
+        popup === "Company" &&
+        v.company === "+" &&
+        (!v.name?.trim() || companies.includes(v.name) || v.name === "Demo")
+      )
+        throw Error("Choose a unique company name");
+      if (popup === "Company")
+        return open(
+          v.company === "+" ? v.name : v.company,
+          v.user,
+          v.password || "",
+          v.company === "+",
+        );
+      if (popup === "Staff") {
+        await desk("staff", v.name, v.password, v.role);
+        B("");
+        return;
+      }
+      if (popup === "Item") {
+        if (
+          items.some(
+            (i) =>
+              i.id !== v.id &&
+              ((v.sku && i.sku === v.sku) ||
+                (v.barcode && v.barcode === i.barcode)),
+          )
+        )
+          throw Error("Duplicate code");
+        if (v.bom.some((p) => !p.id || !(p.qty > 0)))
+          throw Error("Check recipe");
+        let i = { ...v, price: paise(v.sell), cost: paise(v.buy) };
+        return save(
+          { ...db, items: [i, ...items.filter((p) => p.id !== i.id)] },
+          "Inventory",
+        );
+      }
+      if (popup === "Party")
+        return save(
+          { ...db, parties: [v, ...parties.filter((p) => p.id !== v.id)] },
+          "Party",
+        );
+    });
+  }
+  const required = { required: true };
+  function dialogBody() {
+    if (popup === "Search") {
+      let a = filter(commands, v.query).slice(0, 40);
+      return (
+        <>
+          <input
+            placeholder="Search commands, products, parties, bills…"
+            value={v.query}
+            onChange={(e) => V({ query: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") a[0]?.fn();
+            }}
+          />
+          {a.map((c, i) => (
+            <button className="result" key={i} onClick={c.fn}>
+              {c.name}
+              <I.CornerDownLeft />
+            </button>
+          ))}
+        </>
+      );
+    }
+    if (popup === "Keyboard")
+      return (
+        <>
+          <p>
+            Select a key field and press F1–F12 or Ctrl + letter. Existing
+            assignments swap. Printed hints show defaults.
+          </p>
+          <button
+            onClick={() => {
+              Y({});
+              localStorage.shortcuts = "{}";
+            }}
+          >
+            Reset shortcuts
+          </button>
+          <Table
+            heads={["Key", "Action"]}
+            rows={Object.entries(keys).map(([k, v]: any) => [
+              <input readOnly data-capture={k} value={bindings[k] || k} />,
+              v[0],
+            ])}
+          />
+        </>
+      );
+    if (popup === "Audit")
+      return (
+        <Table
+          heads={["When", "User", "Action"]}
+          rows={v.rows.map((r) => [r.at, r.user, r.action])}
+        />
+      );
+    if (popup === "Held bills")
+      return db.held.length ? (
+        db.held.map((h) => (
+          <button
+            className="result"
+            key={h.id}
+            onClick={() => {
+              if (x.lines.length && !confirm("Replace draft?")) return;
+              X(h);
+              go(pos);
+            }}
+          >
+            {h.kind} · {h.table || h.date} · {h.lines.length} items{" "}
+            {M(calculate(h, s).total)}
+          </button>
+        ))
+      ) : (
+        <p>No held bills</p>
+      );
+    if (popup === "Payment")
+      return (
+        <>
+          <h2>{M(calc.total)}</h2>
+          <Form
+            v={x}
+            set={X}
+            fields={[
+              ["method", "Payment method", methods],
+              [
+                "paid",
+                "Tendered ₹ (blank = full)",
+                "number",
+                { disabled: x.method === "Credit" },
+              ],
+              ["second", "Of which via UPI ₹", "number"],
+            ]}
+          />
+          <p>
+            {x.method === "Credit"
+              ? "Credit sale"
+              : x.paid === ""
+                ? "Full amount"
+                : (paise(x.paid) < calc.total ? "Due " : "Change ") +
+                  M(Math.abs(paise(x.paid) - calc.total))}
+          </p>
+          <div className="row">
+            <button onClick={() => commit()}>Save · Ctrl Enter</button>
+            <button className="primary" onClick={() => commit(true)}>
+              Save & print · F9
+            </button>
+          </div>
+        </>
+      );
+    if (popup === "Print preview")
+      return (
+        <>
+          <section>
+            <Form
+              v={v}
+              set={V}
+              fields={[
+                ["paper", "Paper", papers],
+                ["template", "Template", templates],
+              ]}
+            />
+            <div className="tabs">
+              <button onClick={() => keys["Ctrl+d"][1]()}>Duplicate</button>
+              <button onClick={() => printing(true)}>PDF</button>
+              <button className="primary" onClick={() => printing()}>
+                Print · Ctrl P
+              </button>
+            </div>
+          </section>
+          <Invoice d={v} />
+        </>
+      );
+    return (
+      <form onSubmit={submit}>
+        {popup === "Company" ? (
+          <Form
+            v={v}
+            set={V}
+            fields={[
+              [
+                "company",
+                "Company",
+                [
+                  ["Demo", "Demo · Orbit Electronics"],
+                  ...companies.filter((n) => n !== "Demo").map((n) => [n, n]),
+                  ["+", "Create new company"],
+                ],
+              ],
+              ...(v.company === "+"
+                ? [["name", "Company name", "text", required]]
+                : []),
+              ...(v.company !== "Demo"
+                ? [
+                    ["user", "Username", "text", required],
+                    [
+                      "password",
+                      "Password",
+                      "password",
+                      { required: true, minLength: 6 },
+                    ],
+                  ]
+                : []),
+            ]}
+          />
+        ) : popup === "Staff" ? (
+          <Form
+            v={v}
+            set={V}
+            fields={[
+              ["name", "Username", "text", required],
+              ["password", "Password", "password", required],
+              ["role", "Role", ["Cashier", "Manager"]],
+            ]}
+          />
+        ) : popup === "Party" ? (
+          <>
+            <Form
+              v={v}
+              set={V}
+              fields={[
+                ["name", "Name", "text", required],
+                ["type", "Type", ["Customer", "Supplier", "Both"]],
+                ["phone", "Phone"],
+                ["gst", "GSTIN"],
+                ["address", "Address"],
+                ["limit", "Credit limit ₹", "number"],
+              ]}
+            />
+            <Table
+              heads={["Document", "Date", "Balance change"]}
+              rows={docs
+                .filter((d) => d.party === v.id)
+                .map((d) => [d.no, d.date, M(delta(d))])}
+            />
+          </>
+        ) : (
+          <>
+            <Form
+              v={v}
+              set={V}
+              fields={[
+                ["name", "Name", "text", required],
+                ["category", "Category"],
+                ["sku", "SKU"],
+                ["barcode", "Barcode"],
+                ["sell", "Selling price ₹", "number"],
+                ["buy", "Cost ₹", "number"],
+                ["stock", "Stock", "number"],
+                ["unit", "Unit"],
+                ["rate", "GST %", "number", { max: 100 }],
+                ["hsn", "HSN / SAC"],
+                ["batch", "Batch"],
+                ["expiry", "Expiry", "date"],
+                ["warehouse", "Warehouse"],
+                ["fav", "Favourite", "checkbox"],
+                ["service", "Service", "checkbox"],
+              ]}
+            />
+            <Picture v={v} set={V} />
+            <h3>Bill of materials</h3>
+            {v.bom?.map((p, j) => (
+              <div key={j} className="row">
+                <Form
+                  v={p}
+                  set={(o) =>
+                    V({ ...v, bom: v.bom.map((b, k) => (j === k ? o : b)) })
+                  }
+                  fields={[
+                    [
+                      "id",
+                      "Component",
+                      [
+                        ["", "Choose"],
+                        ...items
+                          .filter((i) => i.id !== v.id && !i.service)
+                          .map((i) => [i.id, i.name]),
+                      ],
+                    ],
+                    ["qty", "Quantity", "number"],
+                  ]}
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    V({ ...v, bom: v.bom.filter((_, k) => k !== j) })
+                  }
+                >
+                  −
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={() => V({ ...v, bom: [...v.bom, { id: "", qty: 1 }] })}
+            >
+              + Component
+            </button>
+          </>
+        )}
+        <button id="submit" className="primary">
+          {popup === "Company" ? "Open company" : "Save"}
+        </button>
+      </form>
+    );
+  }
+  return (
+    <div className={"app " + theme + (compact ? " compact" : "")}>
+      {db && (
+        <>
+          <aside>
+            <div className="brand">
+              <span>
+                <img width="36" height="36" src="mark.svg" alt="" />
+              </span>
+              <b>Omega Books</b>
+            </div>
+            {pages.map((p, i) => {
+              const Icon = icons[p];
+              return (
+                <React.Fragment key={p}>
+                  {[2, 8, 10].includes(i) && (
+                    <small>
+                      {i === 2
+                        ? "Business"
+                        : i === 8
+                          ? "Operations"
+                          : "Insights"}
+                    </small>
+                  )}
+                  <button
+                    title={p}
+                    className={page === p ? "active" : ""}
+                    onClick={() => go(p)}
+                  >
+                    <Icon />
+                    <span>{p}</span>
+                  </button>
+                </React.Fragment>
+              );
+            })}
+            <button
+              title="Switch or create company"
+              className="company"
+              onClick={() => (desk ? login() : go("Settings"))}
+            >
+              <b>{s.name.slice(0, 2).toUpperCase()}</b>
+              <span>
+                {s.name}
+                <small>
+                  {demo ? "Demo company" : role + " · " + s.industry}
+                </small>
+              </span>
+              <I.ChevronsUpDown />
+            </button>
+          </aside>
+          <div className="body">
+            <header>
+              <button title="Sidebar" onClick={keys["Ctrl+b"][1]}>
+                <I.PanelLeft />
+              </button>
+              <button className="search" onClick={keys["Ctrl+k"][1]}>
+                <I.Search />
+                Search anything…<kbd>Ctrl K</kbd>
+              </button>
+              <span className="online">● Offline ready</span>
+              <button title="Keyboard shortcuts" onClick={keys.F1[1]}>
+                <I.Keyboard />
+              </button>
+              <button className="primary" onClick={create}>
+                <I.Plus />
+                {page === "Inventory"
+                  ? "New item"
+                  : page === "Parties"
+                    ? "New party"
+                    : "New " + (map[page]?.[0] || "invoice").toLowerCase()}
+              </button>
+            </header>
+            <main key={page}>
+              <div className="row title">
+                <h1>{page}</h1>
+                <span>
+                  <I.CalendarDays />
+                  {new Date().toLocaleDateString("en-IN", {
+                    weekday: "short",
+                    day: "numeric",
+                    month: "long",
+                    year: "numeric",
+                  })}
+                </span>
+              </div>
+              {page === "Overview" ? (
+                overview()
+              ) : page === pos ? (
+                checkout()
+              ) : page === "Inventory" ? (
+                catalogue()
+              ) : page === "Settings" ? (
+                settings()
+              ) : page === "Parties" ? (
+                <article>
+                  {search}
+                  <Table
+                    heads={["Name", "Type", "Phone", "Balance"]}
+                    rows={filter(parties, q).map((p) => [
+                      p.name,
+                      p.type,
+                      p.phone,
+                      M(
+                        sum(
+                          docs.filter((d) => d.party === p.id),
+                          delta,
+                        ),
+                      ),
+                    ])}
+                    click={(i) => editParty(filter(parties, q)[i])}
+                  />
+                </article>
+              ) : (
+                <>
+                  {page === "Restaurant" && (
+                    <article>
+                      <h3>Open a table or order</h3>
+                      <div className="grid">
+                        {[
+                          ...Array.from(
+                            { length: 10 },
+                            (_, i) => "Table " + (i + 1),
+                          ),
+                          "Takeaway",
+                          "Delivery",
+                        ].map((t) => {
+                          let h = db.held.find((h) => h.table === t);
+                          return (
+                            <button
+                              key={t}
+                              className={h ? "active" : ""}
+                              onClick={() => {
+                                if (h) {
+                                  if (
+                                    x.lines.length &&
+                                    !confirm("Replace current draft?")
+                                  )
+                                    return;
+                                  X(h);
+                                  go(pos);
+                                } else start("Sale", t);
+                              }}
+                            >
+                              <I.Utensils />
+                              {t} {h ? "· Held" : ""}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </article>
+                  )}
+                  {reports()}
+                </>
+              )}
+            </main>
+          </div>
+        </>
+      )}
+      {popup && (
+        <dialog
+          onCancel={(e) => {
+            e.preventDefault();
+            if (db) B("");
+          }}
+        >
+          <div className="row">
+            <h3>{popup}</h3>
+            {db && (
+              <button onClick={() => B("")}>
+                <I.X />
+              </button>
+            )}
+          </div>
+          {dialogBody()}
+          {msg && <output>{msg}</output>}
+        </dialog>
+      )}
+      {msg && !popup && <output>{msg}</output>}
+    </div>
+  );
+}
+function Invoice({ d }) {
+  let s = d.settings,
+    k = d.template === "Kitchen ticket",
+    roll = d.paper.includes("mm"),
+    width = roll
+      ? parseInt(d.paper) - 8
+      : d.paper === "A4 landscape"
+        ? 277
+        : d.paper === "A5"
+          ? 128
+          : 190;
+  return (
+    <div
+      className={"invoice " + d.template.split(" ")[0]}
+      style={{ width: width + "mm", fontSize: roll ? "10px" : "13px" }}
+    >
+      <style>
+        {"@page {size: " +
+          (roll
+            ? d.paper.replace(" ", "") +
+              " " +
+              Math.max(190, 150 + d.lines.length * 18) +
+              "mm"
+            : d.paper) +
+          ";margin:" +
+          (roll ? 3 : 9) +
+          "mm}"}
+      </style>
+      {s.logo && <img src={s.logo} width="70" />}
+      <h2>{s.name}</h2>
+      {s.address} {s.state} {s.gst && "GSTIN " + s.gst}
+      <h3>
+        {k
+          ? "Kitchen ticket"
+          : d.kind === "Sale"
+            ? s.tax === "Regular"
+              ? s.gst
+                ? "Tax invoice"
+                : "Invoice"
+              : s.tax === "Composition"
+                ? "Bill of supply"
+                : "Invoice"
+            : d.kind}
+      </h3>
+      {d.no} · {d.date} {d.table}
+      <p>
+        {d.person?.name || "Walk-in"} {d.person?.address} {d.person?.gst}
+      </p>
+      {roll
+        ? d.lines.map((l, j) => (
+            <div className="receipt" key={j}>
+              <b>{l.name}</b> {l.hsn} {!k && l.rate + "%"}
+              <div className="row">
+                <span>
+                  {l.qty} {l.unit} {!k && "× " + M(l.price)}
+                </span>
+                {!k && <b>{M(l.net + l.tax)}</b>}
+              </div>
+            </div>
+          ))
+        : d.lines.length > 0 && (
+            <Table
+              heads={k ? ["Item", "Qty"] : ["Item", "Qty", "Rate", "Amount"]}
+              rows={d.lines.map((l) =>
+                k
+                  ? [l.name, l.qty]
+                  : [
+                      l.name + " " + (l.hsn || "") + " " + l.rate + "%",
+                      l.qty + " " + (l.unit || ""),
+                      M(l.price),
+                      M(l.net + l.tax),
+                    ],
+              )}
+            />
+          )}
+      {!k && (
+        <>
+          {d.discount > 0 && <p>Discount {M(paise(d.discount))}</p>}
+          {d.tax > 0 && (
+            <p>
+              Taxable {M(d.net)} ·{" "}
+              {d.inter
+                ? "IGST " + M(d.igst)
+                : "CGST " + M(d.cgst) + " SGST " + M(d.sgst)}
+            </p>
+          )}
+          <h3>Total {M(d.total)}</h3>
+          {d.method} {M(d.paid)}{" "}
+          {d.second > 0 && "incl. UPI " + M(paise(d.second))} · Due{" "}
+          {M(d.total - d.paid)} · Change {M(d.change)}
+          <p>{s.bank}</p>
+          {s.upi && (
+            <QRCodeSVG
+              size={94}
+              value={
+                "upi://pay?pa=" +
+                encodeURIComponent(s.upi) +
+                "&pn=" +
+                encodeURIComponent(s.name) +
+                "&cu=INR&am=" +
+                ((d.total - d.paid || d.total) / 100).toFixed(2)
+              }
+            />
+          )}
+          {s.signature && <img src={s.signature} width="84" />}
+          <p>{s.terms}</p>
+        </>
+      )}
+      {d.note}
+    </div>
+  );
+}
+createRoot($("#root")).render(<App />);

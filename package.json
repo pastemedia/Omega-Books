@@ -1,0 +1,33 @@
+{
+  "name": "omega-books",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test model.test.cjs",
+    "build": "esbuild index.tsx --bundle --outfile=app/ui.js --loader:.woff2=file --minify && esbuild model.ts --platform=node --bundle --outfile=app/logic.cjs",
+    "check": "tsc --ignoreConfig --noEmit --jsx react --target es2022 --moduleResolution bundler --module esnext --skipLibCheck --strict false index.tsx assets.d.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
+    "lucide-react": "^1.94.0",
+    "papaparse": "^5.7.2",
+    "playwright-core": "^1.66.1",
+    "prettier": "^3.10.3",
+    "qrcode.react": "^4.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.1.2"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "resedit": "^3.1.1"
+  }
+}

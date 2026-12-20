@@ -1,0 +1,304 @@
+export const date = (d = new Date()) =>
+  new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+export const uid = () => crypto.randomUUID();
+export const money = (v: number) =>
+  "₹" + (v / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+export const paise = (v: any) => Math.round(+v * 100);
+export const sum = (arr: any[], fn: (x: any) => number) =>
+  arr.reduce((s, x) => s + fn(x), 0);
+export const types = [
+  "Sale",
+  "Quotation",
+  "Proforma",
+  "Delivery challan",
+  "Purchase",
+  "Purchase order",
+  "Sales return",
+  "Purchase return",
+  "Receipt",
+  "Supplier payment",
+  "Expense",
+  "Production",
+  "Adjustment",
+  "KOT",
+];
+export const cash = ["Receipt", "Supplier payment", "Expense"];
+export function blank(kind = "Sale") {
+  return {
+    kind,
+    lines: [] as any[],
+    party: "",
+    discount: 0,
+    table: "",
+    note: "",
+    inter: false,
+    method: "Cash",
+    paid: "",
+    second: 0,
+    amount: 0,
+    id: uid(),
+    date: date(),
+  } as any;
+}
+export function calculate(x: any, s: any) {
+  const subtotal = sum(x.lines, (l) => Math.round(l.price * l.qty)),
+    discount = paise(x.discount);
+  if (discount < 0 || discount > subtotal || !Number.isSafeInteger(subtotal))
+    throw Error("Check discount and prices");
+  let running = 0,
+    allocated = 0;
+  const lines = x.lines.map((l) => {
+    if (!(l.qty > 0) || l.price < 0 || !(l.rate >= 0 && l.rate <= 100))
+      throw Error("Check quantity, price and tax");
+    const gross = Math.round(l.price * l.qty);
+    running += gross;
+    const part = subtotal
+      ? Math.round((discount * running) / subtotal) - allocated
+      : 0;
+    allocated += part;
+    const r =
+      s.tax === "Regular" &&
+      !["Production", "Adjustment", "KOT"].includes(x.kind)
+        ? +l.rate
+        : 0;
+    const base = gross - part,
+      tax = Math.round((base * r) / (s.inclusive ? 100 + r : 100)),
+      net = base - (s.inclusive ? tax : 0);
+    return { ...l, net, tax, part, rate: r };
+  });
+  const tax = sum(lines, (l) => l.tax),
+    net = sum(lines, (l) => l.net),
+    total = cash.includes(x.kind) ? paise(x.amount) : net + tax;
+  if (!Number.isSafeInteger(total) || total < 0) throw Error("Invalid amount");
+  return {
+    subtotal,
+    lines,
+    tax,
+    net,
+    total,
+    cgst: x.inter ? 0 : Math.floor(tax / 2),
+    sgst: x.inter ? 0 : Math.ceil(tax / 2),
+    igst: x.inter ? tax : 0,
+  };
+}
+export function post(db: any, x: any) {
+  const t = calculate(x, db.settings),
+    k = x.kind,
+    items = db.items.map((i) => ({ ...i })),
+    person = db.parties.find((p) => p.id === x.party);
+  if (db.docs.some((d) => d.id === x.id)) throw Error("Already posted");
+  if (cash.includes(k) ? !t.total : !t.lines.length)
+    throw Error("Enter an amount or add items");
+  if (x.waste < 0 || !Number.isFinite(+x.discount))
+    throw Error("Invalid amounts");
+  if (!x.date) throw Error("Date required");
+  if (db.settings.irn && k === "Sale" && person?.gst)
+    throw Error(
+      "IRN required. Use a proforma and complete registration externally.",
+    );
+  const paid =
+    x.method === "Credit" ? 0 : x.paid === "" ? t.total : paise(x.paid);
+  if (
+    !Number.isSafeInteger(paid) ||
+    paid < 0 ||
+    paise(x.second) < 0 ||
+    paise(x.second) > Math.min(paid, t.total)
+  )
+    throw Error("Invalid payment");
+  if (
+    !person &&
+    (["Receipt", "Supplier payment"].includes(k) || paid < t.total)
+  )
+    throw Error("Choose a party");
+  if (k === "Sale" && person?.limit && paid < t.total) {
+    const balance = sum(
+      db.docs.filter((d) => d.party === x.party),
+      (d) =>
+        d.kind === "Sale"
+          ? d.total - d.paid
+          : d.kind === "Sales return"
+            ? d.paid - d.total
+            : d.kind === "Receipt"
+              ? -d.total
+              : 0,
+    );
+    if (balance + t.total - paid > paise(person.limit))
+      throw Error("Credit limit exceeded");
+  }
+  const movements: any[] = [];
+  function move(id, q) {
+    const i = items.find((v) => v.id === id);
+    if (!i) throw Error("Unknown item");
+    if (i.service) return;
+    i.stock = Math.round((+i.stock + q) * 1000) / 1000;
+    if (!Number.isFinite(i.stock) || i.stock < 0)
+      throw Error("Insufficient stock: " + i.name);
+    movements.push({ id, q });
+  }
+  for (const l of t.lines) {
+    const factor = {
+      Sale: -1,
+      Purchase: 1,
+      "Sales return": 1,
+      "Purchase return": -1,
+      Production: 1,
+      Adjustment: x.reduce ? -1 : 1,
+    }[k];
+    if (k === "Production") {
+      if (l.service || !l.bom?.length)
+        throw Error("Set a recipe in Inventory first");
+      for (const part of l.bom)
+        move(part.id, -part.qty * l.qty * (1 + (+x.waste || 0) / 100));
+    }
+    if (factor) move(l.id, factor * l.qty);
+  }
+  const y = +x.date.slice(0, 4) - (+x.date.slice(5, 7) < 4 ? 1 : 0),
+    prefix =
+      [
+        "INV",
+        "QT",
+        "PF",
+        "DC",
+        "PUR",
+        "PO",
+        "CN",
+        "DN",
+        "RC",
+        "PAY",
+        "EX",
+        "PR",
+        "AD",
+        "KT",
+      ][types.indexOf(k)] +
+      "-" +
+      y +
+      "-";
+  const no =
+    prefix +
+    String(1 + db.docs.filter((d) => d.no.startsWith(prefix)).length).padStart(
+      4,
+      "0",
+    );
+  const doc = {
+    ...x,
+    ...t,
+    no,
+    person,
+    settings: db.settings,
+    movements,
+    paid: Math.min(paid, t.total),
+    change: Math.max(0, paid - t.total),
+    time: Date.now(),
+  };
+  return {
+    ...db,
+    items,
+    docs: [doc, ...db.docs],
+    held: db.held.filter((h) => h.id !== x.id),
+  };
+}
+export function fresh(name: string, demo = false) {
+  let db: any = {
+    settings: {
+      name,
+      tax: "Regular",
+      state: "Manipur",
+      paper: "A4",
+      template: "Minimal",
+      industry: "Retail",
+      terms: "Thank you for your business.",
+    },
+    rev: 0,
+    docs: [],
+    parties: [],
+    items: [],
+    held: [],
+  };
+  if (!demo) return db;
+  db.items = [
+    "Studio Headphones",
+    "Smart Watch",
+    "Air Notebook",
+    "Mobile Phone",
+    "Magic Keyboard",
+    "Wireless Mouse",
+    "Digital Camera",
+    "USB-C Adapter",
+    "Desk Printer",
+    "Smart TV",
+    "Cappuccino",
+    "Club Sandwich",
+    "Classic Burger",
+    "Margherita",
+    "Green Tea",
+    "Berry Cake",
+    "Installation",
+    "Spare Parts",
+  ].map((name, i) => ({
+    name,
+    id: uid(),
+    sku: "10" + String(i + 1).padStart(2, "0"),
+    img:
+      "img/" +
+      [
+        "Headphone",
+        "Watch",
+        "Laptop",
+        "Mobile phone",
+        "Keyboard",
+        "Computer mouse",
+        "Camera",
+        "Electric plug",
+        "Printer",
+        "Television",
+        "Hot beverage",
+        "Sandwich",
+        "Hamburger",
+        "Pizza",
+        "Teacup without handle",
+        "Shortcake",
+        "Toolbox",
+        "Package",
+      ][i] +
+      ".png",
+    price:
+      [
+        2499, 3999, 58000, 21900, 1850, 899, 32000, 650, 12500, 31900, 160, 220,
+        210, 350, 80, 175, 500, 100,
+      ][i] * 100,
+    cost: 5000,
+    stock: 500,
+    unit: "pcs",
+    rate: i >= 10 && i < 16 ? 5 : 18,
+    category:
+      i < 10
+        ? "Electronics"
+        : i < 16
+          ? "Café"
+          : i === 16
+            ? "Services"
+            : "Parts",
+    service: i === 16,
+  }));
+  db.parties = [
+    "Aarav Sharma",
+    "Nina Kapoor",
+    "Rohan Singh",
+    "Meera Das",
+    "Kabir Shah",
+    "Ananya Roy",
+  ].map((name) => ({ name, id: uid() }));
+  for (let n = 59; n >= 0; n--) {
+    const d = new Date();
+    d.setDate(d.getDate() - Math.floor(n / 6));
+    let i = [0, 1, 5, 4, 7, 0, 5, 0, 1, 10, 4, 7, 3, 5, 0, 1, 4][n % 17];
+    db = post(db, {
+      ...blank(n % 13 === 4 ? "Purchase" : "Sale"),
+      date: date(d),
+      party: db.parties[n % 6].id,
+      method: ["UPI", "Cash", "Credit", "Card"][n % 4],
+      lines: [{ ...db.items[i], qty: 1 + (n % 3) }],
+    });
+  }
+  return db;
+}

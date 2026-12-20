@@ -1,0 +1,8 @@
+node_modules/
+*.exe
+*.zip
+*.sqlite*
+*.db
+.env*
+omega-data-path.txt
+*.log

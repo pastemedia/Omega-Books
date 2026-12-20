@@ -1,0 +1,36 @@
+# Omega Books 1.0 · offline Windows billing preview
+
+## Start here
+
+Run Omega-Books-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
+
+Try Orbit Electronics in Demo. Click the company name at the bottom left, choose Create new company, enter a unique name and owner credentials. Keep your password safe. Each company has a separate set of records within one local SQLite file. Anyone with access to the Windows profile may be able to read these files. Use a protected Windows account and encrypted disk. Demo is open to all users.
+
+1. In Settings enter the seller’s details, tax scheme, GSTIN where applicable, state, price basis and invoice defaults. Select the correct tax treatment for each sale. Regular tax uses the entered rates. Composition and Non-GST suppress GST. Interstate uses IGST. Verify classification, rate, place of supply and rounding with your accountant.
+2. In Inventory add items, set unit costs, GST rates, HSN/SAC, barcode, opening stock and optional images. Services skip stock tracking. Export CSV for an Excel-compatible template. Imports add new SKUs only. Save UTF-8 CSV, keep headers, enter prices in rupees and format barcodes as text. Blank tax rates import as zero. Back up first.
+3. Add customers and suppliers in Parties. Use named parties for credit. Account balances reflect bills and payments. Receipts and supplier payments affect the party balance, without reallocating the original invoice status.
+4. Press F2, scan a barcode or type an SKU and press Enter. Demo SKU 1001 costs ₹2,499 plus 18% GST. F3 selects the party. F4 returns to product search. F5 edits quantity. F10 sets a rupee discount. F6 holds the draft and F7 recalls it.
+5. F8 opens payment. Leave tendered blank for full payment or record a partial amount. For split tender select the first method, enter total tendered and specify the UPI portion. Ctrl+Enter posts once. F9 saves and opens print preview. Check totals before posting. Closing an unheld draft can lose it.
+6. In preview select paper and design. Ctrl+P prints. PDF saves locally. Match driver paper, margins and orientation to the preview. Use Ask each time until tested. A preset printer may print immediately. If printing fails, reopen the saved document from Reports. Do not post again.
+7. Press Ctrl+K to find documents, products and commands. F1 lists shortcuts and lets you reassign function keys and Ctrl combinations. On-screen hints describe defaults. Use Tab and Shift+Tab for fields, arrow keys for results, Enter to select, Esc to close and Ctrl+B to collapse the sidebar.
+
+## Workflows
+
+- Sales and Purchases include quotes, proformas, delivery records, purchase orders and returns. Only actual sales, purchases, returns, adjustments and production change stock. Returns are standalone entries. Check against the original invoice manually.
+- Manufacturing uses recipes. Edit the finished item, add components, then post a Production entry with the output quantity and optional wastage. Check component stock first. Unit costs are manually maintained.
+- Restaurant opens a table, takeaway or delivery order. Kitchen ticket & hold saves the order and opens a kitchen print preview. Recall the held sale to settle. Reissuing a kitchen ticket prints the whole order.
+- Expenses, payments and receipts use the amount field. Use the notes for references. Reports support date ranges and CSV export. Gross profit uses saved unit costs. GST provides document and classification summaries for review only.
+- Owner settings allow staff creation in a real company. Managers can change operating records. Cashiers can post sales, quotations and kitchen orders and hold drafts. These controls do not isolate local files or hide reports.
+- Owner backup exports the current company's records to unencrypted JSON. Store it securely off the computer. Restore replaces the matching company’s records. Users and audit logs remain in SQLite. Test restores first in an isolated Windows profile with the same company display name. Automatic pre-write daily SQLite snapshots keep the latest 14 dates in the selected data folder. These include all companies and staff credentials. Uninstall leaves business data in place.
+
+## Preview limits
+
+Use test data until Windows, printer, backup, security and statutory checks are complete. No GST filing, automated rate validation, IRN registration, signed QR or e-way bill generation. The optional external IRN flag only blocks sales to customers with a GSTIN. Check legal obligations independently. UPI QR encodes payment instructions only. Verify funds separately. No online sync, payroll or double-entry financial statements.
+
+Industry selection is descriptive. All modules remain visible. Batch, expiry and warehouse are item attributes, without lot or transfer ledgers. No separate wholesale price lists, full restaurant split bills, automatic BOM costing or invoice-level settlement matching. Template customization is limited. No native XLSX, 50,000-item performance guarantee or statutory certification. Records use transactional JSON snapshots per company in SQLite. Large datasets and many images may slow saving.
+
+## Developer notes
+
+Use Node 24, npm ci, npm run build, npm run check and npm test. Start with Electron 41.5.0 pointing at app/. desktop.cjs runs an isolated Linux Electron test with the runtime in /tmp/e and an X display. test.cjs expects a static server on 127.0.0.1:8844 serving app/ and /usr/bin/chromium. Browser mode uses disposable local storage for UI testing only.
+
+For Windows packaging, extract the official Electron 41.5.0 win32-x64 runtime to a clean directory, verify SHA256 80ca17147647872ddf2c5322e7aad198b67ab179954998eebc295316861ecd51, run node brand.mjs RUNTIME_DIRECTORY, then node manifest.mjs RUNTIME_DIRECTORY and makensis -DRUNTIME=RUNTIME_DIRECTORY setup.nsi on Linux with NSIS 3.11. The custom icon source is app/mark.svg. Microsoft Fluent Emoji illustrations and bundled dependency licenses are included in app/.
