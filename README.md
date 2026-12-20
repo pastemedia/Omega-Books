@@ -1,4 +1,15 @@
-# Omega Books 1.7 · offline Windows billing preview
+# Omega Books 1.8 · offline Windows billing preview
+
+## Phase 10 · Customer rewards
+
+Back up the company before upgrading. Rewards are optional. No earlier invoices earn points retroactively. Owners and managers configure the programme and issue prepaid vouchers. Cashiers can apply rewards on sales.
+
+1. In Rewards → Members, choose an existing party. Set the percentage discount and rupees of net sales needed per point. Save the membership. Select a saved member to revise terms or pause participation. Each invoice earns whole points on its discounted pre-tax value, rounded down, including credit sales. Each redeemed point reduces the selling price by ₹1. Balances follow posting order.
+2. In Coupons, choose a unique code, fixed amount or percentage, minimum eligible spend, maximum uses across the company and optional expiry. The minimum applies after manual and membership discounts. Disable a coupon to stop new redemptions. Expiry checks use both today and the invoice date.
+3. In Gift vouchers, generate a code and collect the full face value before confirming issue. Treat codes like cash. Select a saved voucher to print or save PDF. The printed amount is the original value. Check the register for the available balance. A cash issue requires the issuing operator to own any open drawer shift. Keep records and backups private.
+4. At checkout use F3 to select the member. Open Rewards & vouchers. Discounts apply in order from manual to membership, coupon, then points. Enter at most one coupon and one voucher. A voucher automatically covers up to the remaining invoice total. F8 takes payment for the remainder. Verify the amount before F9 or Ctrl+Enter. Held bills reserve no points, coupons or voucher balances. For restaurant split bills, split before applying codes or redeeming points.
+5. For a sales return choose the original customer and Reverse rewards from. Use the original prices and enter the applicable discounts to match the actual refund. The app reverses the original points earned and spent in proportion to returned quantities weighted by original gross line values. If points were already spent the balance may become negative. Unlinked returns leave points unchanged. Coupons and prepaid vouchers are not reinstated. Record the actual refund separately through the return payment fields.
+6. Review Rewards → Activity and export CSV for reconciliation. Gift issuance credits the Gift vouchers liability. Redemption debits that liability without reducing the taxable value of the sale. Expired unused balances are retained for review. Loyalty discounts and voucher treatment are implementation assumptions. Confirm tax and accounting treatment for your particular programme before live use.
 
 ## Phase 9 · Checkout and drawer shifts
 
@@ -63,7 +74,7 @@ Settle or review held orders before upgrading. Older orders lack kitchen change 
 
 ## Start here
 
-Run Omega-Books-1.7-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
+Run Omega-Books-1.8-Setup-x64.exe on a 64-bit Windows 10 or 11 test PC. Choose a dedicated application folder, then a separate writable local folder for company data and automatic backups. Defaults are %LOCALAPPDATA%\Programs\Omega Books and %LOCALAPPDATA%\Omega Books Data. Use Browse to change either drive. The folders must be separate and cannot contain each other. Reinstalling remembers the paths. A new data folder starts empty and does not migrate records. To reopen existing records, select the folder containing books.sqlite. Uninstall preserves this folder. Check the active location in Settings under Security & data. Installation is per Windows user. Close the app before reinstalling. This unsigned preview has been cross-built on Linux. Windows may flag an unknown publisher. Validate on a test PC before using real business records.
 
 Try Orbit Electronics in Demo. Click the company name at the bottom left, choose Create new company, enter a unique name and owner credentials. Keep your password safe. Each company has a separate set of records within one local SQLite file. Anyone with access to the Windows profile may be able to read these files. Use a protected Windows account and encrypted disk. Demo is open to all users.
 
@@ -92,6 +103,6 @@ New Manufacturer and Restaurant companies start with the matching module enabled
 
 ## Developer notes
 
-Use Node 24, npm ci, npm run build, npm run check and npm test. Start with Electron 41.5.0 pointing at app/. desktop.cjs runs an isolated Linux Electron test with the runtime in /tmp/e and an X display. test.cjs, drawer.test.cjs, tracking.test.cjs, warehouse.test.cjs, accounts.test.cjs and print.test.cjs expect a static server on 127.0.0.1:8844 serving app/ and /usr/bin/chromium. PDF tests require Poppler. Browser mode uses disposable local storage for UI testing only.
+Use Node 24, npm ci, npm run build, npm run check and npm test. Start with Electron 41.5.0 pointing at app/. desktop.cjs runs an isolated Linux Electron test with the runtime in /tmp/e and an X display. test.cjs, rewards.test.cjs, drawer.test.cjs, tracking.test.cjs, warehouse.test.cjs, accounts.test.cjs and print.test.cjs expect a static server on 127.0.0.1:8844 serving app/ and /usr/bin/chromium. PDF tests require Poppler. Browser mode uses disposable local storage for UI testing only.
 
 For Windows packaging, extract the official Electron 41.5.0 win32-x64 runtime to a clean directory, verify SHA256 80ca17147647872ddf2c5322e7aad198b67ab179954998eebc295316861ecd51, run node brand.mjs RUNTIME_DIRECTORY, then node manifest.mjs RUNTIME_DIRECTORY and makensis -DRUNTIME=RUNTIME_DIRECTORY setup.nsi on Linux with NSIS 3.11. The custom icon source is app/mark.svg. Microsoft Fluent Emoji illustrations and bundled dependency licenses are included in app/.

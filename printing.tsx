@@ -463,6 +463,7 @@ function Invoice({ d, balance }) {
         ? "Georgia,serif"
         : "'Inter Variable','Segoe UI',sans-serif";
   const billable = [
+    "Gift issue",
     "Sale",
     "Purchase",
     "Sales return",
@@ -516,7 +517,16 @@ function Invoice({ d, balance }) {
           </div>
         </div>
         <div>
-          <h2>{title}</h2>
+          <h2>{d.giftId ? "Gift voucher" : title}</h2>
+          {d.giftId && (
+            <>
+              <h2>{d.giftId}</h2>
+              <p>
+                Original value {M(d.total)} ·{" "}
+                {d.expiry ? "Expires " + d.expiry : "No expiry"}
+              </p>
+            </>
+          )}
           <b>{d.no}</b>
           <small>
             {d.date} {k && new Date(d.time).toLocaleTimeString("en-IN")}
@@ -622,7 +632,20 @@ function Invoice({ d, balance }) {
               )}
               {billable && (
                 <p>
-                  {d.method} {M(d.paid - paise(d.second || 0))}
+                  {d.method}{" "}
+                  {M(d.paid - paise(d.second || 0) - (d.reward?.gift || 0))}
+                  {!!d.reward?.gift &&
+                    " + Gift voucher " +
+                      M(d.reward.gift) +
+                      " · Voucher balance " +
+                      M(d.reward.remaining)}
+                  {d.reward && (
+                    <>
+                      <br />
+                      Points earned {d.reward.earned} · Used {d.reward.used}
+                      {d.reward.coupon && " · Coupon " + d.reward.coupon}
+                    </>
+                  )}
                   {d.second > 0 &&
                     " + " + (d.secondary || "UPI") + " " + M(paise(d.second))}
                   {balance !== d.total - d.paid &&

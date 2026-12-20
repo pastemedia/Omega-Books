@@ -299,6 +299,44 @@ const { _electron } = require("playwright-core"),
       amount: 500,
     });
     assert.equal(done.shifts[0].closedBy, "Owner");
+    const issue = {
+      type: "gift",
+      code: "SALE-100",
+      amount: 10000,
+      method: "Cash",
+    };
+    const assign = {
+      type: "track",
+      mode: "Batch",
+      site: "",
+      item: part.id,
+      qty: 1,
+      batch: "R2",
+      date: blank().date,
+    };
+    const available = distribute(done, assign);
+    available.rev++;
+    await call("save", available, "Distribution", assign);
+    const issued = await call("rewards", available.rev, issue);
+    await call("open", "Acme", "Clerk", "testing77");
+    await assert.rejects(
+      call("rewards", issued.rev, { ...issue, code: "OTHER" }),
+    );
+    const redeemed = post(issued, {
+      ...blank(),
+      giftCode: issue.code,
+      lines: [{ ...issued.items[0], batch: "R2", qty: 1, price: 20000 }],
+    });
+    redeemed.rev++;
+    const corrupt = structuredClone(redeemed);
+    corrupt.docs[0].reward.gift = 1;
+    await assert.rejects(call("save", corrupt, "Sale"));
+    await call("save", redeemed, "Sale");
+    assert.equal(
+      (await call("open", "Acme", "Owner", "secret77")).data.docs[0].reward
+        .gift,
+      10000,
+    );
     console.log("Desktop OK", folder);
   } finally {
     await app.close();

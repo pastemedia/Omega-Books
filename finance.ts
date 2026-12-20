@@ -16,6 +16,7 @@ const builtins = {
   Liabilities: [
     "Payables",
     "Customer advances",
+    "Gift vouchers",
     "Loans",
     "Accrued expenses",
     ...taxKeys.map((k) => "Output " + k.toUpperCase()),
@@ -171,10 +172,14 @@ export function voucher(d) {
     sign = d.kind.endsWith("return") ? -1 : 1;
   function money(dir) {
     const split = Math.round(100 * (d.second || 0));
-    put(d.method, dir * (d.paid - split));
+    put(d.method, dir * (d.paid - split - (d.reward?.gift || 0)));
+    if (d.reward?.gift) put("Gift vouchers", dir * d.reward.gift);
     put(d.secondary || "UPI", dir * split);
   }
-  if (sale || purchase) {
+  if (d.kind === "Gift issue") {
+    money(1);
+    put("Gift vouchers", -d.total);
+  } else if (sale || purchase) {
     money(sale ? sign : -sign);
     put(
       sale ? "Receivables" : "Payables",

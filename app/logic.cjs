@@ -27,11 +27,13 @@ __export(model_exports, {
   calculate: () => calculate,
   cash: () => cash,
   chart: () => chart,
+  couponUses: () => couponUses,
   date: () => date,
   diningTable: () => diningTable,
   distribute: () => distribute,
   financeAction: () => financeAction,
   fresh: () => fresh,
+  giftBalance: () => giftBalance,
   groups: () => groups,
   gstWorking: () => gstWorking,
   guardShift: () => guardShift,
@@ -48,8 +50,11 @@ __export(model_exports, {
   printPapers: () => printPapers,
   printThemes: () => printThemes,
   production: () => production,
+  quote: () => quote,
   reconcile: () => reconcile,
   reprice: () => reprice,
+  rewardAction: () => rewardAction,
+  rewardBalance: () => rewardBalance,
   rupeeWords: () => rupeeWords,
   shiftAction: () => shiftAction,
   splitOrder: () => splitOrder,
@@ -87,6 +92,7 @@ var builtins = {
   Liabilities: [
     "Payables",
     "Customer advances",
+    "Gift vouchers",
     "Loans",
     "Accrued expenses",
     ...taxKeys.map((k) => "Output " + k.toUpperCase())
@@ -208,10 +214,14 @@ function voucher(d) {
   const sale = saleKinds.includes(d.kind), purchase = purchaseKinds.includes(d.kind), sign = d.kind.endsWith("return") ? -1 : 1;
   function money2(dir) {
     const split = Math.round(100 * (d.second || 0));
-    put(d.method, dir * (d.paid - split));
+    put(d.method, dir * (d.paid - split - (d.reward?.gift || 0)));
+    if (d.reward?.gift) put("Gift vouchers", dir * d.reward.gift);
     put(d.secondary || "UPI", dir * split);
   }
-  if (sale || purchase) {
+  if (d.kind === "Gift issue") {
+    money2(1);
+    put("Gift vouchers", -d.total);
+  } else if (sale || purchase) {
     money2(sale ? sign : -sign);
     put(
       sale ? "Receivables" : "Payables",
@@ -640,7 +650,7 @@ function post(db, x) {
   if (!warehouses(db).some((w) => w.id === (x.site ?? "")))
     throw Error("Unknown warehouse");
   x = production(x, db.items);
-  const t = calculate(x, db.settings), k = x.kind, items = db.items.map((i) => ({ ...i })), person = db.parties.find((p) => p.id === x.party);
+  const t = quote(db, x), k = x.kind, items = db.items.map((i) => ({ ...i })), person = db.parties.find((p) => p.id === x.party);
   if (db.docs.some((d) => d.id === x.id)) throw Error("Already posted");
   if (cash.includes(k) ? !t.total : !t.lines.length)
     throw Error("Enter an amount or add items");
@@ -651,8 +661,9 @@ function post(db, x) {
     throw Error(
       "IRN required. Use a proforma and complete registration externally."
     );
-  const paid = x.method === "Credit" ? 0 : x.paid === "" ? t.total : paise(x.paid);
-  if (!Number.isSafeInteger(paid) || paid < 0 || !Number.isSafeInteger(paise(x.second)) || paise(x.second) < 0 || paise(x.second) > Math.min(paid, t.total))
+  const gift = t.reward?.gift || 0;
+  const paid = x.method === "Credit" ? gift : x.paid === "" ? t.total : paise(x.paid) + gift;
+  if (!Number.isSafeInteger(paid) || paid < gift || !Number.isSafeInteger(paise(x.second)) || paise(x.second) < 0 || paise(x.second) > Math.min(paid, t.total) - gift)
     throw Error("Invalid payment");
   if (!person && (["Receipt", "Supplier payment"].includes(k) || paid < t.total))
     throw Error("Choose a party");
@@ -735,6 +746,7 @@ function post(db, x) {
   const doc = {
     ...x,
     ...t,
+    reward: t.reward,
     no,
     person,
     settings: db.settings,
@@ -899,6 +911,8 @@ function checkOrder(db, x) {
       throw Error("Check product and quantity");
 }
 function splitOrder(db, x, counts) {
+  if (x.coupon || x.giftCode || +x.points)
+    throw Error("Apply codes and points after splitting the order");
   checkOrder(db, x);
   if (x.sent?.length && kitchenChanges(x).length)
     throw Error("Send outstanding kitchen changes before splitting");
@@ -1023,13 +1037,15 @@ function orderAction(db, op) {
 function tenderTotals(docs) {
   const totals = { Cash: 0, UPI: 0, Card: 0, Bank: 0 };
   for (const d of docs) {
-    const sign = ["Sale", "Receipt", "Purchase return"].includes(d.kind) ? 1 : ["Sales return", "Purchase", "Expense", "Supplier payment"].includes(
+    const sign = ["Gift issue", "Sale", "Receipt", "Purchase return"].includes(
+      d.kind
+    ) ? 1 : ["Sales return", "Purchase", "Expense", "Supplier payment"].includes(
       d.kind
     ) ? -1 : 0;
     if (!sign || !d.paid) continue;
     const extra = paise(d.second || 0);
     if (Object.hasOwn(totals, d.method))
-      totals[d.method] += sign * (d.paid - extra);
+      totals[d.method] += sign * (d.paid - extra - (d.reward?.gift || 0));
     if (extra && Object.hasOwn(totals, d.secondary || "UPI"))
       totals[d.secondary || "UPI"] += sign * extra;
   }
@@ -1333,9 +1349,14 @@ function activeShift(db) {
 }
 function guardShift(db, user, kind) {
   const shift = activeShift(db);
-  if (shift && shift.user !== user && ["Sale", "Purchase", "Sales return", "Purchase return", ...cash].includes(
-    kind
-  ))
+  if (shift && shift.user !== user && [
+    "Gift issue",
+    "Sale",
+    "Purchase",
+    "Sales return",
+    "Purchase return",
+    ...cash
+  ].includes(kind))
     throw Error(
       "Drawer assigned to " + shift.user + ". Close that shift first."
     );
@@ -1345,9 +1366,14 @@ function reconcile(db, shift) {
   if (end > db.docs.length || end < shift.start || shift.start < 0)
     throw Error("Invalid shift history");
   const docs = db.docs.slice(db.docs.length - end, db.docs.length - shift.start).filter(
-    (d) => ["Sale", "Purchase", "Sales return", "Purchase return", ...cash].includes(
-      d.kind
-    )
+    (d) => [
+      "Gift issue",
+      "Sale",
+      "Purchase",
+      "Sales return",
+      "Purchase return",
+      ...cash
+    ].includes(d.kind)
   );
   const tenders = tenderTotals(docs);
   const sales = sum(
@@ -1418,6 +1444,204 @@ function shiftAction(db, op, user, role, now = Date.now()) {
   } else throw Error("Shift already open");
   return { ...db, rev: db.rev + 1, shifts: [next, ...shifts.slice(1)] };
 }
+function rewardBalance(db, party) {
+  return sum(
+    db.docs.filter((d) => d.party === party && d.reward),
+    (d) => d.reward.earned - d.reward.used
+  );
+}
+var codeOf = (v) => String(v || "").trim().toUpperCase();
+function giftBalance(db, code) {
+  const key = codeOf(code);
+  return sum(
+    db.docs,
+    (d) => d.kind === "Gift issue" && d.giftId === key ? d.total : d.reward?.giftCode === key ? -d.reward.gift : 0
+  );
+}
+function couponUses(db, code) {
+  return db.docs.filter((d) => d.reward?.coupon === code).length;
+}
+function rewardAction(db, a, user, now = Date.now()) {
+  const { members = [], coupons = [] } = db.rewards || {};
+  const next = { ...db, rev: db.rev + 1 };
+  const code = codeOf(a.code);
+  const valid = (n) => Number.isSafeInteger(n) && n > 0 && n <= 1e10;
+  if (a.type === "member") {
+    if (!db.parties.some((p) => p.id === a.party) || !Number.isInteger(a.rate) || a.rate < 0 || a.rate > 1e4 || !valid(a.step) || a.step < 100)
+      throw Error("Select a customer and check discount and earning rate");
+    next.rewards = {
+      members: [
+        { party: a.party, rate: a.rate, step: a.step, active: !!a.active },
+        ...members.filter((m) => m.party !== a.party)
+      ],
+      coupons
+    };
+  } else {
+    if (!/^[A-Z0-9_-]{3,32}$/.test(code))
+      throw Error("Use 3\u201332 letters, digits, dashes or underscores");
+    const existing = coupons.find((c) => c.code === code);
+    if (a.type === "disable" && existing) {
+      next.rewards = {
+        members,
+        coupons: coupons.map(
+          (c) => c === existing ? { ...c, disabled: true } : c
+        )
+      };
+      return next;
+    }
+    if (existing || db.docs.some((d) => d.giftId === code))
+      throw Error("Code already issued");
+    if (a.expiry) {
+      openDate({}, a.expiry);
+      if (a.expiry < date()) throw Error("Expiry is in the past");
+    }
+    if (!valid(a.amount)) throw Error("Enter a positive amount");
+    if (a.type === "coupon") {
+      if (!valid(a.limit) || !Number.isSafeInteger(a.min) || a.min < 0 || a.percent && a.amount > 1e4)
+        throw Error("Check usage limit, minimum and value");
+      next.rewards = {
+        members,
+        coupons: [
+          {
+            code,
+            amount: a.amount,
+            percent: !!a.percent,
+            expiry: a.expiry,
+            min: a.min,
+            limit: a.limit
+          },
+          ...coupons
+        ]
+      };
+    } else if (a.type === "gift") {
+      guardShift(db, user, "Gift issue");
+      openDate(db, date());
+      if (!["Cash", "Card", "UPI", "Bank"].includes(a.method))
+        throw Error("Payment method required");
+      const d = {
+        ...blank("Gift issue"),
+        no: "GV-" + (db.docs.filter((d2) => d2.kind === "Gift issue").length + 1),
+        time: now,
+        settings: db.settings,
+        giftId: code,
+        expiry: a.expiry,
+        method: a.method,
+        paid: a.amount,
+        total: a.amount,
+        net: 0,
+        subtotal: 0,
+        tax: 0,
+        cgst: 0,
+        sgst: 0,
+        igst: 0,
+        change: 0,
+        movements: [],
+        allocations: [],
+        issuedBy: user
+      };
+      next.docs = [d, ...db.docs];
+    } else throw Error("Unknown rewards action");
+  }
+  return next;
+}
+function quote(db, x) {
+  const sale = x.kind === "Sale", returned = x.kind === "Sales return";
+  if (returned) {
+    const t2 = calculate(x, db.settings);
+    if (!x.rewardSource) return t2;
+    const original = db.docs.find(
+      (d) => d.kind === "Sale" && d.id === x.rewardSource && d.party === x.party && d.reward
+    );
+    if (!original || x.date < original.date)
+      throw Error("Check original rewards invoice and return date");
+    const past = db.docs.filter(
+      (d) => d.kind === "Sales return" && d.reward?.source === original.id
+    );
+    const history = past.flatMap((d) => d.lines);
+    const qty = (lines, id) => units(
+      sum(
+        lines.filter((l) => l.id === id),
+        (l) => l.qty
+      )
+    );
+    const value = (lines) => sum(
+      original.lines,
+      (l) => Math.round(l.price * l.qty) * qty(lines, l.id) / qty(original.lines, l.id)
+    );
+    const all = [...history, ...t2.lines];
+    for (const l of t2.lines)
+      if (qty(all, l.id) > qty(original.lines, l.id))
+        throw Error("Return quantity exceeds original sale");
+    if (sum(past, (d) => d.total) + t2.total > original.total)
+      throw Error("Return exceeds invoice value. Check original discounts.");
+    const undo = (n) => original.subtotal ? Math.round(n * value(history) / original.subtotal) - Math.round(n * value(all) / original.subtotal) : 0;
+    return {
+      ...t2,
+      reward: {
+        source: original.id,
+        earned: undo(original.reward.earned),
+        used: undo(original.reward.used),
+        membership: 0,
+        coupon: "",
+        saving: 0,
+        gift: 0,
+        giftCode: ""
+      }
+    };
+  }
+  const member = db.rewards?.members?.find(
+    (m) => m.party === x.party && m.active
+  );
+  const coupon = codeOf(x.coupon), giftCode = codeOf(x.giftCode), used = Number(x.points || 0);
+  if (!sale || !member && !coupon && !giftCode && !used)
+    return calculate(x, db.settings);
+  const manual = paise(x.manualDiscount ?? x.discount);
+  const base = calculate({ ...x, discount: manual / 100 }, db.settings);
+  const remaining = base.subtotal - manual;
+  const membership = sale && member ? Math.round(remaining * member.rate / 1e4) : 0;
+  let saving = 0, gift = 0;
+  if (coupon) {
+    const c = db.rewards?.coupons?.find((c2) => c2.code === coupon);
+    if (!sale || !c || c.disabled || c.expiry && (c.expiry < x.date || c.expiry < date()) || couponUses(db, coupon) >= c.limit)
+      throw Error("Coupon unavailable or expired");
+    if (remaining - membership < c.min)
+      throw Error("Coupon minimum " + money(c.min));
+    saving = Math.min(
+      remaining - membership,
+      c.percent ? Math.round((remaining - membership) * c.amount / 1e4) : c.amount
+    );
+    if (!saving) throw Error("No coupon discount available");
+  }
+  if (used && (!sale || !member || !Number.isSafeInteger(used) || used < 0 || used > rewardBalance(db, x.party)))
+    throw Error("Check available points");
+  const discount = (manual + membership + saving + used * 100) / 100;
+  const t = calculate({ ...x, discount }, db.settings);
+  if (giftCode) {
+    const v = db.docs.find(
+      (d) => d.kind === "Gift issue" && d.giftId === giftCode
+    );
+    if (!sale || !v || x.date < v.date || v.expiry && (v.expiry < x.date || v.expiry < date()))
+      throw Error("Invalid or expired voucher");
+    gift = Math.min(t.total, giftBalance(db, giftCode));
+    if (!(gift > 0)) throw Error("No voucher balance available");
+  }
+  const earned = member ? Math.floor(t.net / member.step) : 0;
+  return {
+    ...t,
+    discount,
+    manualDiscount: manual / 100,
+    reward: {
+      membership,
+      coupon,
+      saving,
+      earned,
+      used,
+      giftCode,
+      gift,
+      remaining: gift ? giftBalance(db, giftCode) - gift : 0
+    }
+  };
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   activeShift,
@@ -1428,11 +1652,13 @@ function shiftAction(db, op, user, role, now = Date.now()) {
   calculate,
   cash,
   chart,
+  couponUses,
   date,
   diningTable,
   distribute,
   financeAction,
   fresh,
+  giftBalance,
   groups,
   gstWorking,
   guardShift,
@@ -1449,8 +1675,11 @@ function shiftAction(db, op, user, role, now = Date.now()) {
   printPapers,
   printThemes,
   production,
+  quote,
   reconcile,
   reprice,
+  rewardAction,
+  rewardBalance,
   rupeeWords,
   shiftAction,
   splitOrder,

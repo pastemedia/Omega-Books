@@ -33,9 +33,10 @@ ipcRenderer.on("bill", (_, data) => {
         data.saved || "",
         data.discount ? "Discount " + cash(data.discount) : "",
         "GST " + cash(data.tax),
+        data.gift ? "Gift voucher " + cash(data.gift) : "",
         data.paid != null
           ? "Tendered " +
-            cash(data.paid) +
+            cash(data.paid - (data.gift || 0)) +
             (data.paid < data.total
               ? "   ·   Due " + cash(data.total - data.paid)
               : "   ·   Change " + cash(data.paid - data.total))

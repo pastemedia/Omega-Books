@@ -1,6 +1,7 @@
 const {
   post,
   shiftAction,
+  rewardAction,
   guardShift,
   distribute,
   types,
@@ -237,6 +238,21 @@ else
         if (screenWindow) screenWindow.webContents.send("bill", b);
         return !!screenWindow;
       }
+      if (m === "rewards") {
+        if (role === "Cashier") throw Error("Manager or owner required");
+        const old = get();
+        if (old.rev !== a) throw Error("Reopen the company to refresh rewards");
+        const data = rewardAction(old, b, user);
+        daily();
+        transaction(() => {
+          db.prepare("update books set data=? where id=?").run(
+            JSON.stringify(data),
+            id,
+          );
+          log("Rewards · " + b.type + " · " + (b.party || b.code));
+        });
+        return data;
+      }
       if (m === "shift") {
         const old = get();
         if (old.rev !== a) throw Error("Stale shift. Reopen company.");
@@ -320,6 +336,7 @@ else
         )
           throw Error("Owner only");
         const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+        if (!same(a.rewards, old.rewards)) throw Error("Use rewards controls");
         if (!same(a.shifts, old.shifts)) throw Error("Use drawer controls");
         guardShift(old, user, b);
         if (b === "Distribution") {
@@ -368,12 +385,17 @@ else
             throw Error("History cannot be edited");
           if (b === "Sale") guardTable(old, doc);
           voucher(doc);
-          const checked = post(old, { ...doc, paid: doc.paid / 100 });
+          const checked = post(old, {
+            ...doc,
+            paid: (doc.paid - (doc.reward?.gift || 0)) / 100,
+          });
           if (
             !same(checked.items, a.items) ||
             [
               "no",
               "total",
+              "reward",
+              "discount",
               "tax",
               "net",
               "cgst",

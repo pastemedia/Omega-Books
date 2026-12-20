@@ -540,3 +540,93 @@ test("cashier ownership, duplicate opens, invalid moves and owner recovery", () 
   assert.throws(() => shiftAction(d, close, "B", "Cashier"));
   assert.equal(shiftAction(d, close, "B", "Owner").shifts[0].closedBy, "B");
 });
+const {
+  rewardAction,
+  rewardBalance,
+  giftBalance,
+  quote,
+  voucher,
+  tenderTotals,
+} = require("./app/logic.cjs");
+const enrolled = rewardAction(
+  { ...db, parties: [{ id: "P", name: "Party" }] },
+  { type: "member", party: "P", rate: 1000, step: 1000, active: true },
+  "A",
+);
+const memberSale = { ...x, party: "P" };
+test("membership, point redemption, partial and full linked reversals", () => {
+  const first = post(enrolled, memberSale);
+  assert.equal(rewardBalance(first, "P"), 9);
+  const second = post(first, {
+    ...memberSale,
+    id: "next",
+    points: 8,
+    lines: [{ ...x.lines[0], qty: 2 }],
+  });
+  assert.equal(second.docs[0].net, 17200);
+  assert.equal(rewardBalance(second, "P"), 18);
+  const back = {
+    ...blank("Sales return"),
+    party: "P",
+    rewardSource: "next",
+    lines: x.lines,
+    discount: 14,
+  };
+  const partial = post(second, back);
+  const full = post(partial, { ...back, id: "again" });
+  assert.equal(rewardBalance(full, "P"), 9);
+  assert.throws(() => post(full, { ...back, id: "extra" }));
+  assert.throws(() => post(first, { ...memberSale, id: "bad", points: 10 }));
+});
+test("coupon minimum and final usage rechecked on held draft", () => {
+  const c = rewardAction(
+    enrolled,
+    {
+      type: "coupon",
+      code: "SAVE",
+      percent: true,
+      amount: 1000,
+      min: 9000,
+      limit: 1,
+    },
+    "A",
+  );
+  const sale = { ...memberSale, coupon: "save" };
+  assert.equal(quote(c, sale).net, 8100);
+  assert.throws(() => quote(c, { ...sale, discount: 1 }));
+  assert.throws(() => post(post(c, sale), { ...sale, id: "held" }));
+  assert.throws(() =>
+    post(rewardAction(c, { type: "disable", code: "SAVE" }, "A"), sale),
+  );
+});
+test("gift issuance creates liability, redemption preserves tax and excludes voucher from drawer cash", () => {
+  const d = rewardAction(
+    db,
+    { type: "gift", code: "TEST-1", amount: 15000, method: "Cash" },
+    "A",
+  );
+  const sale = { ...x, giftCode: "test-1" };
+  const first = post(d, sale);
+  assert.equal(first.docs[0].tax, 1800);
+  assert.equal(giftBalance(first, "TEST-1"), 3200);
+  const second = post(first, { ...sale, id: "two", paid: 100, second: 20 });
+  assert.equal(second.docs[0].change, 1400);
+  assert.equal(giftBalance(second, "TEST-1"), 0);
+  assert.equal(tenderTotals(second.docs).Cash, 21600);
+  assert.equal(tenderTotals(second.docs).UPI, 2000);
+  assert.equal(
+    second.docs
+      .flatMap(voucher)
+      .filter((l) => l.account === "Gift vouchers")
+      .reduce((s, l) => s + l.amount, 0),
+    0,
+  );
+  assert.throws(() => post(second, { ...sale, id: "three" }));
+  assert.throws(() =>
+    rewardAction(
+      d,
+      { type: "gift", code: "test-1", amount: 100, method: "Cash" },
+      "A",
+    ),
+  );
+});

@@ -1,3 +1,5 @@
+import { Rewards, Offers } from "./rewards";
+import { quote, rewardAction } from "./model";
 import { Drawer } from "./drawer";
 import { activeShift, shiftAction } from "./model";
 import { Tags } from "./tracking";
@@ -45,6 +47,7 @@ const icons: any = {
   Overview: I.LayoutDashboard,
   "Point of sale": I.ScanLine,
   Drawer: I.Wallet,
+  Rewards: I.Gift,
   Sales: I.ReceiptText,
   Purchases: I.ShoppingBag,
   Inventory: I.Package,
@@ -357,6 +360,24 @@ function App() {
       else await open();
     });
   }, []);
+  async function applyReward(op) {
+    if (busy.current) return false;
+    busy.current = true;
+    try {
+      const next = desk
+        ? await desk("rewards", db.rev, op)
+        : rewardAction(db, op, username || "Demo");
+      if (!desk) localStorage.books = JSON.stringify(next);
+      D(next);
+      flash("Rewards updated");
+      return true;
+    } catch (e) {
+      flash(e);
+      return false;
+    } finally {
+      busy.current = false;
+    }
+  }
   async function applyShift(op) {
     if (busy.current) return false;
     busy.current = true;
@@ -432,6 +453,7 @@ function App() {
           "Purchases",
           "Payments",
           "Warehouses",
+          "Rewards",
           "Accounts",
           "GST",
         ].includes(p))
@@ -697,7 +719,7 @@ function App() {
   }
   function heldTotal(h) {
     try {
-      return calculate(production(h, items), s).total;
+      return quote(db, production(h, items)).total;
     } catch {
       return 0;
     }
@@ -705,7 +727,7 @@ function App() {
   function hold() {
     try {
       guardTable(db, x);
-      calculate(production(x, items), s);
+      quote(db, production(x, items));
     } catch (e) {
       return flash(e);
     }
@@ -767,10 +789,11 @@ function App() {
   }
   let calc: any = { total: 0, tax: 0, subtotal: 0 };
   try {
-    if (db) calc = calculate(production(x, items), s);
+    if (db) calc = quote(db, production(x, items));
   } catch (e) {
     calc.error = e.message;
   }
+  const payTotal = calc.total - (calc.reward?.gift || 0);
   function customerBill() {
     const empty = { name: s.name, lines: [], total: 0 };
     if (page !== pos || x.kind !== "Sale" || calc.error) return empty;
@@ -781,15 +804,16 @@ function App() {
       name: s.name,
       saved: saved?.no || "",
       total: bill.total,
+      gift: bill.reward?.gift || 0,
       tax: bill.tax,
-      discount: paise(saved ? saved.discount : x.discount),
+      discount: paise(saved ? saved.discount : (calc.discount ?? x.discount)),
       paid: saved
         ? saved.paid + saved.change
         : x.method === "Credit"
-          ? 0
+          ? calc.reward?.gift || 0
           : x.paid === ""
-            ? null
-            : paise(x.paid),
+            ? calc.reward?.gift || null
+            : paise(x.paid) + (calc.reward?.gift || 0),
       lines: bill.lines.map((l) => ({
         name: l.name,
         qty: l.qty,
@@ -956,7 +980,7 @@ function App() {
             party: d.party,
             site: d.site,
             lines: d.lines,
-            discount: d.discount,
+            discount: d.manualDiscount ?? d.discount,
             note: d.note,
             place: d.place,
             inter: d.inter,
@@ -1765,13 +1789,34 @@ function App() {
             v={x}
             set={(n) =>
               X({
-                ...(n.party !== x.party ? reprice(db, n) : n),
+                ...(n.party !== x.party
+                  ? reprice(db, { ...n, points: 0, rewardSource: "" })
+                  : n),
                 target:
                   n.party !== x.party || n.date !== x.date ? "" : x.target,
               })
             }
             fields={[
               ["party", "Party · F3", party, { id: "party" }],
+              ...(x.kind === "Sales return" && x.party
+                ? [
+                    [
+                      "rewardSource",
+                      "Reverse rewards from",
+                      [
+                        ["", "No points adjustment"],
+                        ...docs
+                          .filter(
+                            (d) =>
+                              d.kind === "Sale" &&
+                              d.party === x.party &&
+                              d.reward,
+                          )
+                          .map((d) => [d.id, d.no + " · " + M(d.total)]),
+                      ],
+                    ],
+                  ]
+                : []),
               ["date", "Date", "date"],
               ...(!cash.includes(x.kind) && db.distribution?.sites?.length
                 ? [
@@ -1973,6 +2018,10 @@ function App() {
                   onChange={(e) => X({ ...x, discount: e.target.value })}
                 />
               </div>
+              {x.kind === "Sales return" && calc.reward && (
+                <p>Points adjustment {calc.reward.earned - calc.reward.used}</p>
+              )}
+              {x.kind === "Sale" && <Offers db={db} x={x} X={X} calc={calc} />}
               <div className="row">
                 GST {s.inclusive ? "(included)" : ""}
                 <b>{M(calc.tax)}</b>
@@ -1999,7 +2048,8 @@ function App() {
             </div>
           )}
           <h2 className="row">
-            Total <span>{calc.error || M(calc.total)}</span>
+            {calc.reward?.gift ? "After voucher" : "Total"}{" "}
+            <span>{calc.error || M(payTotal)}</span>
           </h2>
           <div className="row">
             <button onClick={() => commit(true)}>Save & print · F9</button>
@@ -2452,9 +2502,9 @@ function App() {
           />
           {part ? (
             <>
-              <p>Remaining {M(calculate(part.remaining, s).total)}</p>
+              <p>Remaining {M(quote(db, part.remaining).total)}</p>
               <button className="primary" onClick={() => transact("split", v)}>
-                Charge {M(calculate(part.bill, s).total)} & preview
+                Charge {M(quote(db, part.bill).total)} & preview
               </button>
             </>
           ) : (
@@ -2564,7 +2614,13 @@ function App() {
     if (popup === "Payment")
       return (
         <>
-          <h2>{M(calc.total)}</h2>
+          <h2>{calc.error || M(payTotal)}</h2>
+          {!!calc.reward?.gift && (
+            <p>
+              Bill {M(calc.total)} · Voucher {M(calc.reward.gift)} · Remaining{" "}
+              {M(payTotal)}
+            </p>
+          )}
           {x.kind === "Sale" && (
             <div className="tabs">
               {["Cash", "UPI", "Card"].map((m, j) => (
@@ -2582,9 +2638,9 @@ function App() {
             <div className="tabs">
               {[
                 ...new Set([
-                  calc.total,
+                  payTotal,
                   ...[10000, 50000, 100000].map(
-                    (n) => Math.ceil(calc.total / n) * n,
+                    (n) => Math.ceil(payTotal / n) * n,
                   ),
                 ]),
               ].map((n) => (
@@ -2600,7 +2656,7 @@ function App() {
                     })
                   }
                 >
-                  {n === calc.total ? "Exact cash" : M(n)}
+                  {n === payTotal ? "Exact cash" : M(n)}
                 </button>
               ))}
             </div>
@@ -2656,8 +2712,8 @@ function App() {
               ? "Credit sale"
               : x.paid === ""
                 ? "Full amount"
-                : (paise(x.paid) < calc.total ? "Due " : "Change ") +
-                  M(Math.abs(paise(x.paid) - calc.total))}
+                : (paise(x.paid) < payTotal ? "Due " : "Change ") +
+                  M(Math.abs(paise(x.paid) - payTotal))}
           </p>
           <div className="row">
             <button onClick={() => commit()}>Save · Ctrl Enter</button>
@@ -3090,7 +3146,16 @@ function App() {
                   })}
                 </span>
               </div>
-              {page === "Drawer" ? (
+              {page === "Rewards" ? (
+                <Rewards
+                  db={db}
+                  apply={applyReward}
+                  Table={Table}
+                  Form={Form}
+                  csv={csv}
+                  preview={preview}
+                />
+              ) : page === "Drawer" ? (
                 <Drawer
                   db={db}
                   user={username || "Demo"}
