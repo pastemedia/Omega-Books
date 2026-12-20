@@ -26,6 +26,7 @@ import { Designer, sample, dimensions } from "./printing";
 import * as I from "lucide-react";
 import "@fontsource-variable/inter/index.css";
 import "./style.css";
+import { version as appVersion } from "./app/package.json";
 import {
   date,
   uid,
@@ -1127,6 +1128,7 @@ function App() {
     "Ctrl+1": ["Pay by cash", () => payVia("Cash")],
     "Ctrl+2": ["Pay by UPI", () => payVia("UPI")],
     "Ctrl+3": ["Pay by card", () => payVia("Card")],
+    "Ctrl+i": ["About Omega Books", () => B("About Omega Books")],
     F1: ["Keyboard shortcuts", () => modal("Keyboard")],
     F2: ["New sale", () => start()],
     F3: [
@@ -2478,6 +2480,9 @@ function App() {
             Density · {compact ? "Compact" : "Regular"}
           </button>
           <button onClick={keys.F1[1]}>Keyboard shortcuts</button>
+          <button onClick={keys["Ctrl+i"][1]}>
+            <I.Info size={16} /> About Omega Books
+          </button>
         </div>
         <div className="tabs">
           {["System", "Light", "Dark"].map((n) => (
@@ -2788,6 +2793,64 @@ function App() {
         </>
       );
     }
+    if (popup === "About Omega Books")
+      return (
+        <section className="aboutBooks">
+          <img width="84" height="84" src="mark.svg" alt="" />
+          <h2>Omega Books</h2>
+          <strong>Version {appVersion} · Preview</strong>
+          <p>
+            Offline billing, stock and accounts for shops, workshops,
+            restaurants and service businesses.
+          </p>
+          <dl>
+            <div>
+              <dt>
+                <I.Monitor /> Workspace
+              </dt>
+              <dd>
+                {!desk
+                  ? "Browser demo"
+                  : demo
+                    ? "Demo company"
+                    : network
+                      ? offline
+                        ? "LAN unavailable"
+                        : network
+                      : "Local desktop"}
+              </dd>
+            </div>
+            <div>
+              <dt>
+                <I.Database /> Records
+              </dt>
+              <dd>
+                {!desk
+                  ? "Browser storage"
+                  : network === "LAN staff"
+                    ? "Host computer"
+                    : "Local SQLite"}
+              </dd>
+            </div>
+            <div>
+              <dt>
+                <I.Printer /> Invoice formats
+              </dt>
+              <dd>A4 · A5 · 58 / 80 mm</dd>
+            </div>
+          </dl>
+          <button
+            onClick={() =>
+              navigator.clipboard
+                .writeText("Omega Books " + appVersion)
+                .then(() => flash("Version copied"))
+                .catch(flash)
+            }
+          >
+            <I.Copy size={16} /> Copy version
+          </button>
+        </section>
+      );
     if (popup === "Keyboard")
       return (
         <>

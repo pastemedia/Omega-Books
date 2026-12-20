@@ -23,6 +23,13 @@ const { _electron } = require("playwright-core"),
     p.on("console", (m) => console.log(m.text().slice(0, 160)));
     p.setDefaultTimeout(3500);
     await p.waitForSelector("h1");
+    await p.keyboard.press("Control+i");
+    await p
+      .getByText(
+        "Version " + require("./app/package.json").version + " · Preview",
+      )
+      .waitFor();
+    await p.keyboard.press("Escape");
     await p.click(".company");
     await p.waitForTimeout(150);
     await p.selectOption("dialog select", "+");

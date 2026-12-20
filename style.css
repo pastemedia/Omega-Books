@@ -838,51 +838,250 @@ output {
   width: 100%;
   margin-top: 5px;
 }
-.depot article { margin-top:16px }
-.depot .form { grid-template-columns:repeat(auto-fit,minmax(205px,1fr)); }
-.depot .row input { max-width:320px }
-.depot .scroll {overflow:auto}
-.depot th {white-space:nowrap}
-.depot .form,.depot form,.tagFields {margin:12px 0}
-.tagFields {grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
-.tagFields label,.tagFields select{min-width:0;max-width:100%}
-.depot .tabs { flex-wrap:wrap }
-.labelSheet {display:none}
-.stockLabel{display:flex;flex-direction:column;justify-content:center;align-items:center;width:60mm;height:32mm;background:white;color:black;font:10pt Arial;break-inside:avoid}
-.stockLabel b{white-space:nowrap;max-width:56mm;overflow:hidden;text-overflow:ellipsis}
-.stockLabel svg{width:58mm;height:19mm;max-width:none}
-@media print {
- body:has(.labelSheet):not(:has(dialog[open])) > :not(.labelSheet){display:none!important}
- body:not(:has(dialog[open])) > .labelSheet{display:block;font-size:0}
- .labelSheet>div{display:inline-block;vertical-align:top;break-inside:avoid}
+.depot article {
+  margin-top: 16px;
 }
-.till article,.till .form{margin-bottom:16px}
-.drawerStats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}
-.drawerStats div{background:color-mix(in srgb,var(--accent) 7%,transparent);border-radius:14px;padding:16px}
-.drawerStats strong{display:block;font-size:21px;letter-spacing:-.04em;margin-top:7px}
-.counterTools{margin-bottom:12px;flex-wrap:wrap}
-.shiftPrint{display:none}
-@media print {
- body:not(:has(dialog[open]))>.shiftPrint{display:block;color:black;background:white;padding:10mm;font-size:11pt}
- .shiftPrint .scroll{overflow:visible;max-height:none}
- .shiftPrint table{width:100%;table-layout:auto}
- .shiftPrint :is(th,td){color:black;background:white;padding:5px;white-space:normal;overflow-wrap:anywhere;font-size:10pt}
- .shiftPrint tr{break-inside:avoid}
+.depot .form {
+  grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
 }
-.offers{margin:10px 0;padding:11px;border-radius:12px;background:color-mix(in srgb,var(--accent) 7%,transparent)}
-.offers summary{cursor:pointer;color:var(--accent);font-weight:600}
-.offers .form{margin-top:12px}
-.procurement .receiptLine{display:grid;grid-template-columns:1fr 2fr;gap:16px;align-items:center;margin:10px 0}
-.procurement .tabs{margin-bottom:16px}
-.procurement select{max-width:100%}
-.factory article h3{margin:18px 0 12px}
-.factory .row h3{margin:0}
-.factory .form{margin:14px 0}
-.factory article>label,.factory article>div>label{display:block;max-width:340px;margin:10px 0}
-.factory .tabs{flex-wrap:wrap}
-.dispatch .tabs,.dispatch .receiptLine,.dispatch textarea{margin-bottom:14px}
-.dispatch .receiptLine{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-.dispatch textarea{width:100%;background:transparent;color:inherit;border:1px solid #8885;border-radius:12px;padding:14px;font:inherit}
-.dispatch h3{margin:14px 0}
-.dispatch .form{margin-top:14px}
-.dueNotice{margin-bottom:16px;color:var(--accent);padding:12px 16px}
+.depot .row input {
+  max-width: 320px;
+}
+.depot .scroll {
+  overflow: auto;
+}
+.depot th {
+  white-space: nowrap;
+}
+.depot .form,
+.depot form,
+.tagFields {
+  margin: 12px 0;
+}
+.tagFields {
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+}
+.tagFields label,
+.tagFields select {
+  min-width: 0;
+  max-width: 100%;
+}
+.depot .tabs {
+  flex-wrap: wrap;
+}
+.labelSheet {
+  display: none;
+}
+.stockLabel {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  width: 60mm;
+  height: 32mm;
+  background: white;
+  color: black;
+  font: 10pt Arial;
+  break-inside: avoid;
+}
+.stockLabel b {
+  white-space: nowrap;
+  max-width: 56mm;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stockLabel svg {
+  width: 58mm;
+  height: 19mm;
+  max-width: none;
+}
+@media print {
+  body:has(.labelSheet):not(:has(dialog[open])) > :not(.labelSheet) {
+    display: none !important;
+  }
+  body:not(:has(dialog[open])) > .labelSheet {
+    display: block;
+    font-size: 0;
+  }
+  .labelSheet > div {
+    display: inline-block;
+    vertical-align: top;
+    break-inside: avoid;
+  }
+}
+.till article,
+.till .form {
+  margin-bottom: 16px;
+}
+.drawerStats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin: 18px 0;
+}
+.drawerStats div {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  border-radius: 14px;
+  padding: 16px;
+}
+.drawerStats strong {
+  display: block;
+  font-size: 21px;
+  letter-spacing: -0.04em;
+  margin-top: 7px;
+}
+.counterTools {
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.shiftPrint {
+  display: none;
+}
+@media print {
+  body:not(:has(dialog[open])) > .shiftPrint {
+    display: block;
+    color: black;
+    background: white;
+    padding: 10mm;
+    font-size: 11pt;
+  }
+  .shiftPrint .scroll {
+    overflow: visible;
+    max-height: none;
+  }
+  .shiftPrint table {
+    width: 100%;
+    table-layout: auto;
+  }
+  .shiftPrint :is(th, td) {
+    color: black;
+    background: white;
+    padding: 5px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 10pt;
+  }
+  .shiftPrint tr {
+    break-inside: avoid;
+  }
+}
+.offers {
+  margin: 10px 0;
+  padding: 11px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.offers summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+}
+.offers .form {
+  margin-top: 12px;
+}
+.procurement .receiptLine {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 16px;
+  align-items: center;
+  margin: 10px 0;
+}
+.procurement .tabs {
+  margin-bottom: 16px;
+}
+.procurement select {
+  max-width: 100%;
+}
+.factory article h3 {
+  margin: 18px 0 12px;
+}
+.factory .row h3 {
+  margin: 0;
+}
+.factory .form {
+  margin: 14px 0;
+}
+.factory article > label,
+.factory article > div > label {
+  display: block;
+  max-width: 340px;
+  margin: 10px 0;
+}
+.factory .tabs {
+  flex-wrap: wrap;
+}
+.dispatch .tabs,
+.dispatch .receiptLine,
+.dispatch textarea {
+  margin-bottom: 14px;
+}
+.dispatch .receiptLine {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.dispatch textarea {
+  width: 100%;
+  background: transparent;
+  color: inherit;
+  border: 1px solid #8885;
+  border-radius: 12px;
+  padding: 14px;
+  font: inherit;
+}
+.dispatch h3 {
+  margin: 14px 0;
+}
+.dispatch .form {
+  margin-top: 14px;
+}
+.dueNotice {
+  margin-bottom: 16px;
+  color: var(--accent);
+  padding: 12px 16px;
+}
+
+.aboutBooks {
+  text-align: center;
+  padding: 12px 8px;
+}
+.aboutBooks h2 {
+  margin: 12px 0 4px;
+  font-size: 26px;
+}
+.aboutBooks strong {
+  color: var(--accent);
+  font-size: 13px;
+}
+.aboutBooks p {
+  max-width: 360px;
+  margin: 16px auto;
+  line-height: 1.55;
+}
+.aboutBooks dl {
+  background: var(--bg);
+  padding: 2px 16px;
+  border-radius: 16px;
+  margin: 20px 0;
+}
+.aboutBooks dl div,
+.aboutBooks dt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.aboutBooks dl div {
+  justify-content: space-between;
+  padding: 14px 0;
+}
+.aboutBooks dl div + div {
+  border-top: 1px solid var(--border);
+}
+.aboutBooks dd {
+  margin: 0;
+  font-weight: 600;
+}
+.aboutBooks svg {
+  width: 17px;
+  color: var(--accent);
+}

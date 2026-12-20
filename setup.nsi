@@ -1,7 +1,7 @@
 Unicode True
 !include MUI2.nsh
 Name "Omega Books"
-OutFile "Omega-Books-3.0-Setup-x64.exe"
+OutFile "Omega-Books-3.0.1-Setup-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\Omega Books"
 RequestExecutionLevel user
 Icon "omega.ico"
