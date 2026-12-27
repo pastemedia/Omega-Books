@@ -53,13 +53,25 @@ export function Migration({ db, save, Table, csv, flash }) {
         if (parsed.errors.length) throw Error(parsed.errors[0].message);
         grid = parsed.data;
       }
-      P({ ...preview(db, kind, grid), name: file.name, rev: db.rev });
+      const gridRef = grid;
+      P({ ...preview(db, kind, gridRef), grid: gridRef, name: file.name, rev: db.rev });
     } catch (e) {
       flash(e);
     } finally {
       B(false);
     }
   }
+  function revalidate() {
+    if (!p?.grid) return;
+    try {
+      P({ ...preview(db, kind, p.grid), grid: p.grid, name: p.name, rev: db.rev });
+      flash("Preview re-validated against latest data");
+    } catch (e) {
+      flash(e);
+    }
+  }
+  const hasOpeningStock =
+    inventory && p?.records?.some((r) => Number(r.stock) > 0);
   return (
     <div className="finance till">
       <div className="tabs">
@@ -83,7 +95,7 @@ export function Migration({ db, save, Table, csv, flash }) {
         </h3>
         <p>
           {inventory
-            ? "Include name, SKU and price in rupees. Use ISO dates for expiry."
+            ? "Include name, SKU and price in rupees. Dates accept YYYY-MM-DD or DD/MM/YYYY. Warehouse names map to existing Warehouses."
             : "Include name and type (Customer, Supplier or Both). Credit limits are in rupees."}{" "}
           Format codes and phone numbers as text.
         </p>
@@ -120,31 +132,61 @@ export function Migration({ db, save, Table, csv, flash }) {
           {!!p.ignored.length && (
             <p>Ignored columns · {p.ignored.join(", ")}</p>
           )}
-          {p.errors.length ? (
+          {hasOpeningStock && (
+            <p className="alert" role="status">
+              Opening stock detected. After importing, post an opening balance
+              journal in Accounts (Debit Inventory, Credit Opening reserves) so
+              your ledger matches stock value.
+            </p>
+          )}
+          {db.rev !== p.rev && (
+            <div className="alert row" role="alert">
+              <span>Company data changed while previewing. Re-validate before importing.</span>
+              <button onClick={revalidate}>Re-validate</button>
+            </div>
+          )}
+          {p.errors.length > 0 && (
             <>
-              <button onClick={() => csv([["Row", "Error"], ...p.errors])}>
+              <button
+                onClick={() =>
+                  csv([["Row", "Error"], ...p.errors], "Migration-Errors-" + kind)
+                }
+              >
                 Export errors
               </button>
-              <Table heads={["Row", "Error"]} rows={p.errors.slice(0, 100)} />
+              <Table heads={["Row", "Error"]} rows={p.errors} />
             </>
-          ) : (
+          )}
+          {p.records.length > 0 && (
             <button
               className="primary"
-              disabled={db.rev !== p.rev}
+              disabled={busy || db.rev !== p.rev}
               onClick={() => {
-                if (confirm("Add " + p.records.length + " " + kind + "?"))
+                if (
+                  confirm(
+                    "Add " +
+                      p.records.length +
+                      " valid " +
+                      kind +
+                      (p.errors.length ? ` (skipping ${p.errors.length} error rows)?` : "?"),
+                  )
+                ) {
+                  B(true);
                   save(
                     { ...db, [kind]: [...db[kind], ...p.records] },
                     inventory ? "Inventory" : "Party",
                     () => P(null),
                   );
+                  B(false);
+                }
               }}
             >
-              Import {p.records.length}{" "}
-              {p.records.length === 1 ? (inventory ? "item" : "party") : kind}
+              {p.errors.length
+                ? `Import ${p.records.length} valid ${kind} only`
+                : `Import ${p.records.length} ${p.records.length === 1 ? (inventory ? "item" : "party") : kind}`}
             </button>
           )}
-          <p>Preview · first 100 valid rows</p>
+          <p>Preview valid rows</p>
           <Table heads={cols} rows={p.records.slice(0, 100).map(values)} />
         </article>
       )}

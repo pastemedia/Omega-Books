@@ -34,11 +34,12 @@
 }
 .finance td {
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.finance td:nth-child(2),
-.finance td:nth-child(4) {
   white-space: normal;
+  overflow-wrap: anywhere;
+}
+.finance td:first-child,
+.finance td:last-child {
+  white-space: nowrap;
 }
 .finance .stats button:last-child strong {
   color: var(--accent);

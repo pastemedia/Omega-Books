@@ -1,5 +1,6 @@
-import { uid, paise } from "./model";
+import { uid, paise, warehouses } from "./model";
 import { validDay } from "./finance";
+import { gst as checkGstin, uqcCode } from "./gst-export";
 export const fields = {
   items:
     "name sku barcode category price cost stock unit rate hsn warehouse batch expiry service".split(
@@ -26,6 +27,14 @@ const aliases = {
   hsncode: "hsn",
   partytype: "type",
 };
+function normalizeDate(raw: string) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (validDay(s)) return s;
+  const m = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (m) return m[3] + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0");
+  return s;
+}
 export function preview(db, kind, grid) {
   const inventory = kind === "items",
     cols = fields[kind];
@@ -52,11 +61,12 @@ export function preview(db, kind, grid) {
     )
       .filter(Boolean)
       .map((x) => String(x).trim().toUpperCase());
-    const unique = !values.some((x) => ids.has(x));
+    if (values.some((x) => ids.has(x))) return false;
     values.forEach((x) => ids.add(x));
-    return unique;
+    return true;
   }
   db[kind].forEach(reserve);
+  const siteList = inventory ? warehouses(db) : [];
   const records = [],
     errors = [];
   grid.slice(1).forEach((row, i) => {
@@ -71,7 +81,10 @@ export function preview(db, kind, grid) {
             : String(cell ?? "").trim();
       }
       function number(k, digits = 2) {
-        const s = r[k] || "0",
+        const s = (r[k] || "0")
+            .replace(/^₹\s*/i, "")
+            .replaceAll(",", "")
+            .trim(),
           n = Number(s);
         if (
           !/^\d+(\.\d+)?$/.test(s) ||
@@ -88,13 +101,31 @@ export function preview(db, kind, grid) {
         r.cost = paise(number("cost"));
         r.rate = number("rate");
         r.stock = number("stock", 3);
+        r.expiry = normalizeDate(r.expiry);
         if (r.rate > 100 || (r.expiry && !validDay(r.expiry)))
-          throw Error("Check tax or expiry");
+          throw Error("Check tax rate (0–100) or expiry date");
         if (!/^(yes|no|true|false|1|0)?$/i.test(r.service))
           throw Error("Use yes or no for service");
         r.service = /^(true|yes|1)$/i.test(r.service);
         if (r.service && r.stock) throw Error("Services cannot have stock");
         r.unit ||= r.service ? "service" : "pcs";
+        if (!r.service && r.hsn && !/^(?:\d{4}|\d{6}|\d{8})$/.test(r.hsn))
+          throw Error("HSN must be 4, 6 or 8 digits");
+        if (!r.service && r.unit && !uqcCode(r.unit, false))
+          throw Error(`Invalid GST unit '${r.unit}' (use e.g. pcs, kgs, ltr, box, pac)`);
+        if (r.warehouse) {
+          const wh = siteList.find(
+            (s) =>
+              s.id.toLowerCase() === r.warehouse.toLowerCase() ||
+              s.name.toLowerCase() === r.warehouse.toLowerCase(),
+          );
+          if (!wh)
+            throw Error(
+              `Unknown warehouse '${r.warehouse}'. Create it in Warehouses first.`,
+            );
+          if (wh.id && r.stock > 0) r.locations = { [wh.id]: r.stock };
+          r.warehouse = wh.name;
+        }
       } else {
         r.type = ["Customer", "Supplier", "Both"].find(
           (t) => t.toLowerCase() === r.type.toLowerCase(),
@@ -102,7 +133,7 @@ export function preview(db, kind, grid) {
         if (!r.type) throw Error("Use Customer, Supplier or Both");
         r.limit = number("limit");
         r.gst = r.gst.toUpperCase();
-        if (r.gst && !/^[A-Z0-9]{15}$/.test(r.gst)) throw Error("Check GSTIN");
+        if (r.gst) checkGstin(r.gst);
       }
       if (!reserve(r))
         throw Error(

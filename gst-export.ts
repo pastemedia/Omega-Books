@@ -17,7 +17,7 @@ export function stateCode(value) {
     throw Error("Enter a valid place of supply (state name or code)");
   return String(n).padStart(2, "0");
 }
-function gst(value) {
+export function gst(value) {
   const id = String(value || "")
     .trim()
     .toUpperCase();
@@ -33,9 +33,9 @@ function gst(value) {
   stateCode(id.slice(0, 2));
   return id;
 }
-function unit(l) {
-  if (l.service) return "OTH";
-  const key = String(l.unit || "")
+export function uqcCode(value, service = false) {
+  if (service) return "OTH";
+  const key = String(value || "")
     .trim()
     .toUpperCase();
   const code =
@@ -44,21 +44,61 @@ function unit(l) {
       PIECE: "PCS",
       PIECES: "PCS",
       KG: "KGS",
+      KILO: "KGS",
+      KILOS: "KGS",
       G: "GMS",
+      GM: "GMS",
+      GRAM: "GMS",
+      GRAMS: "GMS",
       L: "LTR",
+      LITER: "LTR",
+      LITERS: "LTR",
+      LITRE: "LTR",
+      LITRES: "LTR",
+      ML: "MLT",
+      CM: "CMS",
       M: "MTR",
+      METER: "MTR",
+      METRE: "MTR",
       NO: "NOS",
       UNIT: "NOS",
       UNITS: "NOS",
       PAIR: "PRS",
+      PAIRS: "PRS",
       DOZEN: "DOZ",
+      PKT: "PAC",
+      PKTS: "PAC",
+      PACK: "PAC",
+      PACKS: "PAC",
+      PACKET: "PAC",
+      PACKETS: "PAC",
+      BOTTLE: "BTL",
+      BOTTLES: "BTL",
+      CARTON: "CTN",
+      CARTONS: "CTN",
+      BOXES: "BOX",
+      BAGS: "BAG",
+      ROLL: "ROL",
+      ROLLS: "ROL",
+      TUBE: "TUB",
+      TUBES: "TUB",
+      TIN: "CAN",
+      TINS: "CAN",
     }[key] || key;
   if (
     !"BAG BAL BDL BKL BOU BOX BTL BUN CAN CBM CCM CMS CTN DOZ DRM GGK GMS GRS GYD KGS KLR KME MLT MTR MTS NOS PAC PCS PRS QTL ROL SET SQF SQM SQY TBS TGM THD TON TUB UGS UNT YDS OTH LTR"
       .split(" ")
       .includes(code)
   )
-    throw Error("Review GST unit for " + l.name);
+    return "";
+  return code;
+}
+function unit(l) {
+  const code = uqcCode(l.unit, l.service);
+  if (!code)
+    throw Error(
+      `Review GST unit '${l.unit || ""}' for ${l.name} (use UQC e.g. PCS, KGS, LTR, NOS, BOX, PAC)`,
+    );
   return code;
 }
 function check(d, zero = false) {
@@ -130,12 +170,20 @@ function rupees(r) {
     if (key in r) result[key] = money(r[key]);
   return result;
 }
-export function gstr1(db, month, format = "GST3.2.4", classifications = {}) {
+export function gstr1(
+  db,
+  month,
+  format = "GST3.2.4",
+  classifications = {},
+  excludeFlagged = false,
+) {
   const sample = format === "GST3.2.4",
     nil = new Map(),
     operators = new Map(),
     descriptions = new Map();
   const issues = [],
+    issueDocs: Record<string, string> = {},
+    excluded: string[][] = [],
     rows = [],
     b2b = new Map(),
     cdnr = new Map(),
@@ -144,14 +192,23 @@ export function gstr1(db, month, format = "GST3.2.4", classifications = {}) {
     hsn = new Map(),
     series = new Map();
   const seen = new Set();
-  let gstin = "";
-  if (!/^\d{4}-(0[1-9]|1[012])$/.test(month) || month < "2025-05")
-    issues.push(["Period", "Choose May 2025 or later"]);
+  const mergedClass = { ...(db.finance?.gstClassifications || {}), ...classifications };
+  const fixes = db.finance?.gstFixes || {};
+  let gstin = "",
+    fatalIssue = false;
+  if (!/^\d{4}-(0[1-9]|1[012])$/.test(month) || (sample && month < "2025-05")) {
+    issues.push([
+      "Period",
+      sample ? "Choose May 2025 or later (or switch to Previous Omega format)" : "Choose a valid month",
+    ]);
+    fatalIssue = true;
+  }
   try {
     gstin = gst(db.settings.gst);
     if (db.settings.tax !== "Regular") throw Error("Regular GST only");
   } catch (e) {
     issues.push(["Company", e.message]);
+    fatalIssue = true;
   }
   const docs = db.docs.filter(
     (d) =>
@@ -161,9 +218,31 @@ export function gstr1(db, month, format = "GST3.2.4", classifications = {}) {
   if (docs.some((d) => d.kind === "Sales return"))
     for (const sale of db.docs)
       if (sale.kind === "Sale") originals.set(sale.no, sale);
-  for (const d of docs) {
+  for (const rawDoc of docs) {
+    const fix = fixes[rawDoc.id];
+    const d = fix
+      ? {
+          ...rawDoc,
+          person:
+            fix.gst !== undefined
+              ? { ...rawDoc.person, gst: fix.gst }
+              : rawDoc.person,
+          lines: Array.isArray(fix.lineFixes)
+            ? rawDoc.lines.map((l, idx) => {
+                const lf = fix.lineFixes.find((x) => x.index === idx);
+                return lf
+                  ? {
+                      ...l,
+                      ...(lf.hsn !== undefined ? { hsn: lf.hsn } : {}),
+                      ...(lf.unit !== undefined ? { unit: lf.unit } : {}),
+                    }
+                  : l;
+              })
+            : rawDoc.lines,
+        }
+      : rawDoc;
     try {
-      const review = sample ? classifications[d.id] : undefined;
+      const review = sample ? mergedClass[d.id] : undefined;
       const kind = review?.kind || "";
       if (
         kind &&
@@ -302,11 +381,13 @@ export function gstr1(db, month, format = "GST3.2.4", classifications = {}) {
       ]);
     } catch (e) {
       issues.push([d.no, e.message]);
+      issueDocs[d.no] = d.id;
+      if (excludeFlagged) excluded.push([d.no, e.message]);
     }
   }
   const doc_det = [];
   for (const [doc_num, numbers] of series) {
-    numbers.sort();
+    numbers.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     const docs = [];
     for (const n of numbers) {
       const prev = docs.at(-1),
@@ -379,12 +460,22 @@ export function gstr1(db, month, format = "GST3.2.4", classifications = {}) {
   }
   for (const [key, map] of Object.entries({ b2b, cdnr, b2cl, b2cs }))
     if (map.size) payload[key] = [...map.values()].map(rupees);
-  if (!docs.length)
+  if (!docs.length) {
     issues.push([
       "Period",
       "No outward invoices. Nil returns require separate review.",
     ]);
-  return { rows, issues, json: issues.length ? null : payload };
+    fatalIssue = true;
+  }
+  const canExport =
+    !fatalIssue && rows.length > 0 && (!issues.length || excludeFlagged);
+  return {
+    rows,
+    issues,
+    issueDocs,
+    excluded,
+    json: canExport ? payload : null,
+  };
 }
 
 export function supplyJSON(d, v, mode) {

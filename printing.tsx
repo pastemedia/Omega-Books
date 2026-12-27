@@ -427,18 +427,19 @@ export function Designer({
         <div className="tabs">{children}</div>
         <button
           className="reset"
-          onClick={() =>
+          onClick={() => {
+            const nextPapers = Object.fromEntries(
+              Object.entries(papers).filter(([name]) => name !== p.paper),
+            );
+            const nextDraft = { ...draft };
+            if (Object.keys(nextPapers).length) nextDraft[v.kind] = nextPapers;
+            else delete nextDraft[v.kind];
             set({
               ...v,
               design: active,
-              layoutDraft: {
-                ...draft,
-                [v.kind]: Object.fromEntries(
-                  Object.entries(papers).filter(([name]) => name !== p.paper),
-                ),
-              },
-            })
-          }
+              layoutDraft: nextDraft,
+            });
+          }}
         >
           <RotateCcw />
           Revert layout
@@ -449,6 +450,11 @@ export function Designer({
           <b>
             {v.sample ? "Sample · " : ""}
             {p.paper} · {p.template}
+            {Object.keys(draft).length > 0 && (
+              <small style={{ color: "var(--accent)", marginLeft: 8 }}>
+                Unsaved changes
+              </small>
+            )}
           </b>
           <select
             aria-label="Preview zoom"
@@ -501,7 +507,7 @@ function Invoice({ d, balance }) {
   useLayoutEffect(() => {
     const node = ref.current;
     const update = () => {
-      if (roll) setLength(Math.ceil(node.scrollHeight / mm + margin * 2 + 3));
+      if (roll) setLength(Math.ceil(node.scrollHeight / mm + 3));
       const stage = node.parentElement;
       stage.style.setProperty(
         "--fit",
@@ -802,30 +808,40 @@ function Invoice({ d, balance }) {
                   <b>{rupeeWords(d.total)}</b>
                 </p>
               )}
-              {billable && (
-                <p>
-                  {d.method}{" "}
-                  {M(d.paid - paise(d.second || 0) - (d.reward?.gift || 0))}
-                  {!!d.reward?.gift &&
-                    " + Gift voucher " +
+              {billable && (() => {
+                const primaryPaid =
+                  d.paid - paise(d.second || 0) - (d.reward?.gift || 0);
+                const parts = [
+                  primaryPaid > 0 || (!d.reward?.gift && !(d.second > 0))
+                    ? d.method + " " + M(primaryPaid)
+                    : "",
+                  d.reward?.gift
+                    ? "Gift voucher " +
                       M(d.reward.gift) +
                       " · Voucher balance " +
-                      M(d.reward.remaining)}
-                  {d.reward && (
-                    <>
-                      <br />
-                      Points earned {d.reward.earned} · Used {d.reward.used}
-                      {d.reward.coupon && " · Coupon " + d.reward.coupon}
-                    </>
-                  )}
-                  {d.second > 0 &&
-                    " + " + (d.secondary || "UPI") + " " + M(paise(d.second))}
-                  {balance !== d.total - d.paid &&
-                    " · Later payments / advances " +
-                      M(d.total - d.paid - balance)}
-                  {d.change > 0 && " · Change " + M(d.change)}
-                </p>
-              )}
+                      M(d.reward.remaining)
+                    : "",
+                  d.second > 0
+                    ? (d.secondary || "UPI") + " " + M(paise(d.second))
+                    : "",
+                ].filter(Boolean);
+                return (
+                  <p>
+                    {parts.join(" + ")}
+                    {d.reward && (
+                      <>
+                        <br />
+                        Points earned {d.reward.earned} · Used {d.reward.used}
+                        {d.reward.coupon && " · Coupon " + d.reward.coupon}
+                      </>
+                    )}
+                    {balance !== d.total - d.paid &&
+                      " · Later payments / advances " +
+                        M(d.total - d.paid - balance)}
+                    {d.change > 0 && " · Change " + M(d.change)}
+                  </p>
+                );
+              })()}
             </div>
             <div>
               {d.lines.length > 0 && (
@@ -854,7 +870,7 @@ function Invoice({ d, balance }) {
               <div className="grand row">
                 Total <b>{M(d.total)}</b>
               </div>
-              {billable && (
+              {billable && d.kind !== "Gift issue" && (
                 <div className="row">
                   Due <b>{M(balance)}</b>
                 </div>

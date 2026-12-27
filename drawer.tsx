@@ -47,7 +47,13 @@ export function Drawer({ db, user, owner, apply, Table, csv, back }) {
     report?.docs.map((d) => [
       d.no,
       d.kind,
-      ...Object.values(tenderTotals([d])).map((v) => v / 100),
+      ...Object.values(tenderTotals([d])).map((v) => M(Number(v))),
+    ]) || [];
+  const rawRows =
+    report?.docs.map((d) => [
+      d.no,
+      d.kind,
+      ...Object.values(tenderTotals([d])).map((v) => Number(v) / 100),
     ]) || [];
   const moves =
     shift?.moves.map((m) => [stamp(m.time), m.note, m.amount / 100]) || [];
@@ -97,7 +103,7 @@ export function Drawer({ db, user, owner, apply, Table, csv, back }) {
               </>
             )}
             <h3>Payment breakdown</h3>
-            <Table heads={fields} rows={rows} />
+            <Table heads={fields} rows={rawRows} />
             <p>
               Cashier _____________________　 Verified by _____________________
             </p>
@@ -105,40 +111,50 @@ export function Drawer({ db, user, owner, apply, Table, csv, back }) {
           document.body,
         )}
       <div className="row controls">
-        {shift && (
-          <button onClick={() => window.print()}>
-            <Printer /> Print shift
-          </button>
-        )}
-        <select
-          aria-label="Shift history"
-          value={pick}
-          onChange={(e) => select(+e.target.value)}
-        >
-          <option value={0}>{active ? "Current shift" : "New shift"}</option>
-          {history.map((s) => (
-            <option key={s.no} value={s.no}>
-              #{s.no} · {s.user} · {stamp(s.opened)}
-            </option>
-          ))}
-        </select>
-        {shift && (
-          <button
-            onClick={() =>
-              csv([
-                ...summary,
-                [],
-                ["Time", "Reason", "Movement ₹"],
-                ...moves,
-                [],
-                fields,
-                ...rows,
-              ])
-            }
+        <div className="tabs" style={{ margin: 0 }}>
+          {shift && (
+            <button onClick={() => window.print()}>
+              <Printer /> Print shift
+            </button>
+          )}
+          <select
+            aria-label="Shift history"
+            value={pick}
+            onChange={(e) => select(+e.target.value)}
           >
-            <Download /> Export shift
-          </button>
-        )}
+            <option value={0}>{active ? "Current shift" : "New shift"}</option>
+            {history.map((s) => (
+              <option key={s.no} value={s.no}>
+                #{s.no} · {s.user} · {stamp(s.opened)}
+              </option>
+            ))}
+          </select>
+          {!active && shift?.closed && (
+            <button className="primary" onClick={() => select(0)}>
+              <Wallet /> Open new shift
+            </button>
+          )}
+          {shift && (
+            <button
+              onClick={() =>
+                csv(
+                  [
+                    ...summary,
+                    [],
+                    ["Time", "Reason", "Movement ₹"],
+                    ...moves,
+                    [],
+                    fields,
+                    ...rawRows,
+                  ],
+                  "Drawer-Shift-" + shift.no,
+                )
+              }
+            >
+              <Download /> Export shift
+            </button>
+          )}
+        </div>
         <button onClick={back}>Back to checkout</button>
       </div>
       {shift && (
@@ -216,6 +232,14 @@ export function Drawer({ db, user, owner, apply, Table, csv, back }) {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
+              const variance = active ? paise(amount) - report.expected : 0;
+              if (
+                type === "close" &&
+                (variance !== 0 || !own) &&
+                !note.trim()
+              ) {
+                return apply({ type, amount: paise(amount), note });
+              }
               if (
                 type === "close" &&
                 !confirm(
@@ -240,7 +264,7 @@ export function Drawer({ db, user, owner, apply, Table, csv, back }) {
                   autoFocus
                   required
                   type="number"
-                  min="0"
+                  min={type === "in" || type === "out" ? "0.01" : "0"}
                   step="0.01"
                   value={amount}
                   onChange={(e) => V(e.target.value)}
@@ -249,8 +273,24 @@ export function Drawer({ db, user, owner, apply, Table, csv, back }) {
               {active && (
                 <label>
                   Reason / note
+                  {type === "in" ||
+                  type === "out" ||
+                  !own ||
+                  (type === "close" &&
+                    amount !== "" &&
+                    paise(amount) !== report.expected)
+                    ? " *"
+                    : ""}
                   <input
                     maxLength={250}
+                    required={
+                      type === "in" ||
+                      type === "out" ||
+                      !own ||
+                      (type === "close" &&
+                        amount !== "" &&
+                        paise(amount) !== report.expected)
+                    }
                     value={note}
                     onChange={(e) => N(e.target.value)}
                   />

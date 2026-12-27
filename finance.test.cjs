@@ -915,3 +915,127 @@ test("Indexed quotes retain latest weighted price and newest follow-up", () => {
   };
   assert.equal(bankLogic.collections(b)[0].last.note, "latest");
 });
+
+test("parseStatement handles Indian bank preamble/footer, DD/MM/YY, DD-MMM-YYYY, and Debit(INR)/Credit(INR)", () => {
+  const raw = [
+    "Account Statement - Example Bank",
+    "Customer: Demo Store",
+    "",
+    "Txn Date,Narration,Chq/Ref No,Debit(INR),Credit(INR)",
+    '01/03/25,UPI Settlement,REF100,,"1,250.50"',
+    "05-Mar-2025,Bank Charges,REF101,50.00,",
+    "Total,, ,50.00,1250.50",
+  ].join("\n");
+  const rows = bankLogic.parseStatement(raw);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].date, "2025-03-01");
+  assert.equal(rows[0].amount, 125050);
+  assert.equal(rows[1].date, "2025-03-05");
+  assert.equal(rows[1].amount, -5000);
+});
+
+test("bankAction removeImport undoes unmatched batch and blocks matched batch", () => {
+  const raw =
+    "Date,Description,Reference,Debit,Credit\n01/03/2025,Deposit,R1,,500\n02/03/2025,Fee,R2,10,";
+  let b = runBank(company(), "import", { raw, file: "batch.csv" });
+  const batchId = b.finance.banking.imports[0].batch;
+  assert.equal(b.finance.banking.rows.length, 2);
+  const removed = runBank(b, "removeImport", { batch: batchId });
+  assert.equal(removed.finance.banking.rows.length, 0);
+  assert.equal(removed.finance.banking.imports.length, 0);
+
+  let m = runBank(b, "transfer", {
+    from: "UPI",
+    to: "Bank",
+    amount: 50000,
+    note: "Dep",
+  });
+  const rep = bankLogic.bankReport(m, "Bank");
+  m = runBank(m, "match", {
+    row: rep.statement[0].id,
+    entry: rep.ledger[0].id,
+    amount: 50000,
+  });
+  assert.throws(() => runBank(m, "removeImport", { batch: batchId }), /Unmatch|matched|reconciled|Undo/i);
+});
+
+test("Bank cheque clearance succeeds while a cash shift is open", () => {
+  let b = company();
+  b = {
+    ...b,
+    shifts: [{ id: "sh1", user: "Owner", status: "Open", opened: Date.now(), opening: 0 }],
+  };
+  b = runBank(b, "cheque", {
+    direction: "Received",
+    party: "p",
+    number: "CHQ-77",
+    amount: 40000,
+  });
+  const chqId = b.finance.banking.cheques[0].id;
+  b = runBank(b, "resolve", { id: chqId, status: "Cleared" });
+  assert.equal(bankLogic.bankReport(b, "Bank").closing, 40000);
+});
+
+test("GSTR-1 UQC aliases, natural doc_issue sort, gstFixes, excludeFlagged, and legacy pre-May-2025", () => {
+  let b = gstDemo();
+  b.items[0].unit = "PKT";
+  b.items[0].hsn = "8518";
+  b = record(b, "Sale", { date: "2025-04-02", party: "p", place: "14" });
+  b.docs[0].no = "INV-10";
+  b = record(b, "Sale", { date: "2025-04-03", party: "p", place: "14" });
+  b.docs[0].no = "INV-2";
+  // Legacy format pre-May-2025 succeeds
+  const pre = gstr1(b, "2025-04", "legacy");
+  assert.ok(pre.json);
+  assert.equal(pre.json.hsn.hsn_b2b[0].uqc, "PAC");
+  const docEntries = pre.json.doc_issue.doc_det[0].docs;
+  assert.equal(docEntries[0].from, "INV-2");
+  assert.equal(docEntries[1].from, "INV-10");
+
+  // gstFixes overrides invalid GSTIN without altering document
+  b.docs[0].person = { ...b.docs[0].person, gst: "14BBBBB0000B1Z1" };
+  assert.equal(gstr1(b, "2025-04", "legacy").json, null);
+  const flagged = gstr1(b, "2025-04", "legacy", {}, true);
+  assert.ok(flagged.json);
+  assert.equal(flagged.excluded.length, 1);
+
+  b = act(b, {
+    type: "gstFix",
+    id: b.docs[0].id,
+    gst: "14BBBBB0000B1Z0",
+    lineFixes: [{ index: 0, hsn: "851810", unit: "BOTTLE" }],
+  });
+  const fixed = gstr1(b, "2025-04", "legacy");
+  assert.ok(fixed.json);
+  assert.equal(b.docs[0].person.gst, "14BBBBB0000B1Z1");
+  assert.ok(fixed.json.hsn.hsn_b2b.some((r) => r.uqc === "BTL" && r.hsn_sc === "851810"));
+});
+
+test("Migration fixes: reserve non-poisoning, GSTIN checksum, DD/MM/YYYY expiry, ₹/comma numbers, warehouse mapping", () => {
+  let b = company();
+  b = {
+    ...b,
+    distribution: { sites: [{ id: "W1", name: "North Store" }], rules: [], transfers: [] },
+  };
+  const itemsRes = bankLogic.preview(b, "items", [
+    ["Item Name", "Item Code", "Selling Price", "Stock", "Warehouse", "Expiry"],
+    ["Widget A", "DUP-1", "₹1,250.50", "5", "North Store", "15/06/2028"],
+    ["Widget B", "DUP-1", "500", "2", "North Store", "20/06/2028"],
+    ["Widget C", "UNIQ-1", "500", "2", "Unknown Site", ""],
+  ]);
+  assert.equal(itemsRes.records[0].price, 125050);
+  assert.equal(itemsRes.records[0].locations.W1, 5);
+  assert.equal(itemsRes.errors.length, 2);
+  assert.equal(itemsRes.errors[0][0], 3);
+  assert.match(itemsRes.errors[1][1], /warehouse/i);
+
+  const partyRes = bankLogic.preview(b, "parties", [
+    ["Party name", "Party type", "GSTIN"],
+    ["Good Co", "customer", "14BBBBB0000B1Z0"],
+    ["Bad Co", "customer", "14BBBBB0000B1Z1"],
+  ]);
+  assert.equal(partyRes.records.length, 1);
+  assert.equal(partyRes.errors.length, 1);
+  assert.match(partyRes.errors[0][1], /checksum/i);
+});
+

@@ -4,7 +4,9 @@ export const date = (d = new Date()) =>
   new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 export const uid = () => crypto.randomUUID();
 export const money = (v: number) =>
-  "₹" + (v / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  (v < 0 ? "-" : "") +
+  "₹" +
+  (Math.abs(v) / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
 export const paise = (v: any) => Math.round(+v * 100);
 export const sum = (arr: any[], fn: (x: any) => number) =>
   arr.reduce((s, x) => s + fn(x), 0);
@@ -48,6 +50,8 @@ export function calculate(x: any, s: any) {
       x.kind === "Production" ? l.materialCost : Math.round(l.price * l.qty),
     ),
     discount = paise(x.discount);
+  if (x.lines.some((l) => !(l.qty > 0)))
+    throw Error("Check quantity");
   if (discount < 0 || discount > subtotal || !Number.isSafeInteger(subtotal))
     throw Error("Check discount and prices");
   let running = 0,
@@ -553,8 +557,14 @@ export function splitOrder(db, x, counts) {
     throw Error("Send outstanding kitchen changes before splitting");
   const selected = [],
     rest = [];
-  for (const line of x.lines) {
-    const qty = Number(counts[line.id] || 0);
+  x.lines.forEach((line, idx) => {
+    const key =
+      Object.prototype.hasOwnProperty.call(counts, String(idx))
+        ? String(idx)
+        : Object.prototype.hasOwnProperty.call(counts, `${line.id}::${idx}`)
+          ? `${line.id}::${idx}`
+          : line.id;
+    const qty = Number(counts[key] || 0);
     if (
       !Number.isFinite(qty) ||
       qty < 0 ||
@@ -580,7 +590,7 @@ export function splitOrder(db, x, counts) {
         qty: units(line.qty - qty),
         ...(serials ? { serials: serials.slice(qty).join(", ") } : {}),
       });
-  }
+  });
   if (!selected.length || !rest.length)
     throw Error("Choose part of the order and leave at least one item");
   const gross = (lines) => sum(lines, (l) => Math.round(l.qty * l.price));
@@ -784,10 +794,13 @@ export function printOptions(settings, kind, paper?: string) {
 export function applyLayouts(settings, drafts, kind, design) {
   let next = settings;
   for (const [doc, papers] of Object.entries(drafts || {})) {
+    const configs = Object.values(papers || {}).filter(Boolean);
+    if (!configs.length) continue;
     const previous = printOptions(settings, doc).paper;
-    for (const config of Object.values(papers))
+    for (const config of configs)
       next = updateProfile(next, doc, config);
-    next.printProfiles[doc].defaultPaper = previous;
+    if (next.printProfiles?.[doc])
+      next.printProfiles[doc].defaultPaper = previous;
   }
   return updateProfile(next, kind, design);
 }
@@ -869,6 +882,19 @@ export function distribute(db, a) {
     )
       throw Error("Enter a unique warehouse name");
     distribution.sites = [...sites, { id: "W" + (sites.length + 1), name }];
+  } else if (a.type === "renameWarehouse") {
+    const name = String(a.name || "").trim();
+    const target = sites.find((s) => s.id === a.id);
+    if (
+      !target ||
+      !name ||
+      name.length > 60 ||
+      warehouses(db).some(
+        (s) => s.id !== a.id && s.name.toLowerCase() === name.toLowerCase(),
+      )
+    )
+      throw Error("Enter a unique warehouse name");
+    distribution.sites = sites.map((s) => (s.id === a.id ? { ...s, name } : s));
   } else if (a.type === "transfer") {
     openDate(db, a.date);
     if (
@@ -903,9 +929,19 @@ export function distribute(db, a) {
       ...transfers,
     ];
   } else if (a.type === "rate" || a.type === "remove") {
-    const rest = rules.filter(
-      (r) => r.item !== a.item || r.party !== a.party || r.min !== a.min,
-    );
+    const rest = rules.filter((r) => {
+      if (r.item === a.item && r.party === a.party && r.min === a.min)
+        return false;
+      if (
+        a.type === "rate" &&
+        a.replace &&
+        r.item === a.replace.item &&
+        r.party === a.replace.party &&
+        r.min === a.replace.min
+      )
+        return false;
+      return true;
+    });
     if (a.type === "rate") {
       if (
         !item ||
@@ -1698,8 +1734,39 @@ export function buyingAction(db, a, user, role) {
     const y = +a.date.slice(0, 4) - (+a.date.slice(5, 7) < 4 ? 1 : 0);
     const prefix = "PUR-" + y + "-";
     const no = nextNumber(db.docs, prefix);
+    let billTotals: any = {};
+    if (Array.isArray(a.prices) && a.prices.length === source.lines.length) {
+      const updatedLines = source.lines.map((l, idx) => {
+        const nextPrice = Number(a.prices[idx]);
+        if (!Number.isSafeInteger(nextPrice) || nextPrice < 0)
+          throw Error("Check supplier bill unit prices");
+        return { ...l, price: nextPrice };
+      });
+      const calc = calculate(
+        {
+          ...source,
+          kind: "Purchase",
+          discount: a.discount ?? source.discount ?? 0,
+          lines: updatedLines,
+        },
+        source.settings,
+      );
+      billTotals = {
+        lines: calc.lines,
+        subtotal: calc.subtotal,
+        net: calc.net,
+        tax: calc.tax,
+        cgst: calc.cgst,
+        sgst: calc.sgst,
+        igst: calc.igst,
+        total: calc.total,
+        discount: a.discount ?? source.discount ?? 0,
+        ...(calc.net !== source.net ? { receiptNet: source.net } : {}),
+      };
+    }
     const bill = {
       ...source,
+      ...billTotals,
       kind: "Purchase",
       no,
       id: uid(),
@@ -1711,7 +1778,14 @@ export function buyingAction(db, a, user, role) {
       paid: 0,
       vendorRef: ref,
       movements: [],
-      note: "Matched to " + source.no + " · " + source.sourceNo,
+      note:
+        "Matched to " +
+        source.no +
+        " · " +
+        source.sourceNo +
+        (billTotals.receiptNet !== undefined
+          ? " (variance " + money(billTotals.net - source.net) + ")"
+          : ""),
     };
     next.docs = [bill, ...db.docs];
     return next;

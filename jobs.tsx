@@ -19,6 +19,7 @@ export function Jobs({
   Table,
   Form,
   csv,
+  flash,
   quick,
   inventory,
 }) {
@@ -125,18 +126,57 @@ export function Jobs({
                   : ""),
             ],
   );
+  const rawRows = entries.map((r) =>
+    material
+      ? [r.name, r.unit, r.required, r.stock, r.short]
+      : margin
+        ? [
+            r.name,
+            r.qty,
+            r.revenue / 100,
+            r.cost / 100,
+            (r.revenue - r.cost) / 100,
+            r.revenue > 0
+              ? Number((((r.revenue - r.cost) * 100) / r.revenue).toFixed(1))
+              : "",
+          ]
+        : archive
+          ? [r.no, r.date, r.lines.map((l) => l.name).join(", "), r.total / 100]
+          : [
+              r.no,
+              r.name,
+              sites.find((w) => w.id === r.site)?.name,
+              r.due || "",
+              r.finished + " / " + r.qty,
+              r.wip / 100,
+              r.status +
+                (r.due &&
+                r.due < date() &&
+                ["Planned", "In progress"].includes(r.status)
+                  ? " · Overdue"
+                  : ""),
+            ],
+  );
   const visible = rows
-    .map((row, k) => ({ row, k }))
+    .map((row, k) => ({ row, raw: rawRows[k], k }))
     .filter((r) => r.row.join(" ").toLowerCase().includes(query.toLowerCase()));
   async function act(type) {
     if (type === "finish" && (+v.labour || +v.overhead))
-      return alert("Record or clear the entered costs first.");
+      return flash?.("Record or clear the entered costs first.", true);
+    const coercedTags = Object.fromEntries(
+      Object.entries(v.tags || {}).map(([k, val]: any) =>
+        val && typeof val === "object" && "actual" in val && val.actual === ""
+          ? [k, { ...val, actual: undefined }]
+          : [k, val],
+      ),
+    );
     const data = await apply({
       ...v,
+      tags: coercedTags,
       id,
       type,
-      labour: paise(v.labour),
-      overhead: paise(v.overhead),
+      labour: paise(v.labour || 0),
+      overhead: paise(v.overhead || 0),
     });
     if (data) {
       T("Work orders");
@@ -163,7 +203,7 @@ export function Jobs({
         name: p.name,
         unit: p.unit,
         qty: p.used,
-        price: Math.round(p.cost / p.used),
+        price: p.used ? Math.round(p.cost / p.used) : 0,
         rate: 0,
         net: p.cost,
         tax: 0,
@@ -292,7 +332,7 @@ export function Jobs({
               />
               <Table
                 heads={["Material", "Required", "On hand", "Estimated cost"]}
-                rows={product.bom.map((p) => {
+                rows={(product?.bom || []).map((p) => {
                   const i = item(p.id),
                     qty =
                       Math.round(p.qty * v.qty * (1 + v.waste / 100) * 1000) /
@@ -305,9 +345,14 @@ export function Jobs({
                   ];
                 })}
               />
-              <button className="primary" id="submit">
-                Create work order
-              </button>
+              <div className="row">
+                <button className="primary" id="submit">
+                  Create work order
+                </button>
+                <button type="button" onClick={() => change("Work orders")}>
+                  Cancel
+                </button>
+              </div>
             </form>
           )}
         </article>
@@ -361,14 +406,23 @@ export function Jobs({
                     </p>
                   )}
                   {(planned || running) && (
-                    <Form
-                      v={v}
-                      set={V}
-                      fields={[
-                        ["date", "Posting date", "date", { min: j.last }],
-                        ["note", "Reference or reason"],
-                      ]}
-                    />
+                    <>
+                      <Form
+                        v={v}
+                        set={V}
+                        fields={[
+                          ["date", "Posting date", "date", { min: j.last }],
+                          ["note", "Reference or reason"],
+                        ]}
+                      />
+                      {running && (
+                        <p className="muted">
+                          Date and reference above apply to Conversion costs,
+                          Finished output, and Write off WIP (reason required
+                          for write-off).
+                        </p>
+                      )}
+                    </>
                   )}
                   {planned && (
                     <>
@@ -394,7 +448,10 @@ export function Jobs({
                                     ...v.tags,
                                     [p.id]: {
                                       ...v.tags[p.id],
-                                      actual: +e.target.value,
+                                      actual:
+                                        e.target.value === ""
+                                          ? ""
+                                          : +e.target.value,
                                     },
                                   },
                                 })
@@ -424,7 +481,12 @@ export function Jobs({
                         >
                           Issue materials & start
                         </button>
-                        <button onClick={() => act("cancel")}>
+                        <button
+                          onClick={() =>
+                            confirm("Cancel work order " + j.no + "?") &&
+                            act("cancel")
+                          }
+                        >
                           Cancel order
                         </button>
                       </div>
@@ -492,11 +554,19 @@ export function Jobs({
                         </button>
                         {owner && (
                           <button
-                            onClick={() =>
-                              confirm(
-                                "Write off all remaining work in progress?",
-                              ) && act("scrap")
-                            }
+                            onClick={() => {
+                              if (!String(v.note || "").trim())
+                                return flash?.(
+                                  "Enter a reason in Reference or reason first.",
+                                  true,
+                                );
+                              if (
+                                confirm(
+                                  "Write off all remaining work in progress?",
+                                )
+                              )
+                                act("scrap");
+                            }}
                           >
                             Write off remaining WIP
                           </button>
@@ -563,7 +633,12 @@ export function Jobs({
                 onChange={(e) => Q(e.target.value)}
               />
               <button
-                onClick={() => csv([heads, ...visible.map((v) => v.row)])}
+                onClick={() =>
+                  csv(
+                    [heads, ...visible.map((v) => v.raw)],
+                    "manufacturing-" + tab.toLowerCase().replace(/\s+/g, "-"),
+                  )
+                }
               >
                 <Download /> Export CSV
               </button>

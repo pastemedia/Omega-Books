@@ -11,7 +11,9 @@ export function Warehouses({ db, apply, Form, Table, csv }) {
   const choices = (items) => items.map((i) => [i.id, i.name + " · " + i.sku]);
   const [tab, T] = useState("Stock"),
     [site, N] = useState(""),
-    [query, Q] = useState("");
+    [query, Q] = useState(""),
+    [editingRule, setEditingRule] = useState<any>(null),
+    [renaming, setRenaming] = useState<any>(null);
   const [v, V] = useState<any>({
     item: goods[0]?.id || "",
     from: "",
@@ -26,8 +28,11 @@ export function Warehouses({ db, apply, Form, Table, csv }) {
     min: 1,
     rate: 0,
   });
-  const item = goods.find((i) => i.id === v.item),
-    rateItem = db.items.find((i) => i.id === r.item);
+  const activeTransferItem = goods.find((i) => i.id === v.item)?.id || goods[0]?.id || "";
+  const activeRateItem = db.items.find((i) => i.id === r.item)?.id || db.items[0]?.id || "";
+  const activeTo = sites.some((w) => w.id === v.to) ? v.to : sites[1]?.id || "";
+  const item = goods.find((i) => i.id === activeTransferItem),
+    rateItem = db.items.find((i) => i.id === activeRateItem);
   const stock = tab === "Stock",
     prices = tab === "Price lists";
   const movements = tab === "Movements";
@@ -48,7 +53,7 @@ export function Warehouses({ db, apply, Form, Table, csv }) {
       : prices
         ? ["Product", "Applies to", "Min. quantity", "Unit price"]
         : ["Reference", "Date", "Product", "From", "To", "Quantity", "Note"];
-  function history() {
+  const historyRows = React.useMemo(() => {
     const items = new Map(db.items.map((i) => [i.id, i.name]));
     const rows: any[] = [];
     function add(d, w, id, q, kind, code = "") {
@@ -72,9 +77,9 @@ export function Warehouses({ db, apply, Form, Table, csv }) {
       add(t, t.to, t.item, t.qty, "Transfer", t.serials || t.batch);
     }
     return rows.sort((a, b) => b[0].localeCompare(a[0]));
-  }
+  }, [db.items, db.docs, transfers, filter, sites]);
   const rows = movements
-    ? history()
+    ? historyRows
     : stock
       ? goods.map((i) => [
           i.sku,
@@ -101,8 +106,36 @@ export function Warehouses({ db, apply, Form, Table, csv }) {
             t.qty + " " + t.unit,
             t.note,
           ]);
+  const rawRows = movements
+    ? historyRows
+    : stock
+      ? goods.map((i) => [
+          i.sku,
+          i.name,
+          i.unit,
+          ...sites.map((w) => available(i, w.id)),
+          i.stock,
+        ])
+      : prices
+        ? rules.map((a) => [
+            db.items.find((i) => i.id === a.item)?.name || a.item,
+            a.party
+              ? db.parties.find((p) => p.id === a.party)?.name || a.party
+              : "Wholesale",
+            a.min,
+            a.price / 100,
+          ])
+        : transfers.map((t) => [
+            t.no,
+            t.date,
+            t.name,
+            name(t.from),
+            name(t.to),
+            t.qty,
+            t.note,
+          ]);
   const visible = rows
-    .map((row, j) => ({ row, j }))
+    .map((row, j) => ({ row, raw: rawRows[j], j }))
     .filter(({ row }) =>
       row.join(" ").toLowerCase().includes(query.toLowerCase()),
     );
@@ -124,6 +157,7 @@ export function Warehouses({ db, apply, Form, Table, csv }) {
             onClick={() => {
               T(t);
               Q("");
+              setEditingRule(null);
             }}
           >
             {t}
@@ -159,43 +193,113 @@ export function Warehouses({ db, apply, Form, Table, csv }) {
                 </select>
               </label>
             ) : stock ? (
-              <form
-                className="row"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  apply({ type: "site", name: site }, () => {
-                    N("");
-                    if (!v.to) V({ ...v, to: "W1" });
-                  });
-                }}
-              >
-                <input
-                  placeholder="Warehouse name"
-                  aria-label="Warehouse name"
-                  required
-                  maxLength={60}
-                  value={site}
-                  onChange={(e) => N(e.target.value)}
-                />
-                <button className="primary">
-                  <Plus /> Add warehouse
-                </button>
-              </form>
+              <>
+                <form
+                  className="row"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    apply({ type: "site", name: site }, () => {
+                      N("");
+                      if (!v.to) V({ ...v, to: "W1" });
+                    });
+                  }}
+                >
+                  <input
+                    placeholder="Warehouse name"
+                    aria-label="Warehouse name"
+                    required
+                    maxLength={60}
+                    value={site}
+                    onChange={(e) => N(e.target.value)}
+                  />
+                  <button className="primary">
+                    <Plus /> Add warehouse
+                  </button>
+                </form>
+                {sites.length > 0 && (
+                  <div className="row" style={{ marginTop: 8, flexWrap: "wrap", gap: 6 }}>
+                    {sites.map((w) =>
+                      renaming?.id === w.id ? (
+                        <form
+                          key={w.id}
+                          className="row"
+                          style={{ gap: 4, width: "auto" }}
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            apply(
+                              { type: "renameWarehouse", id: w.id, name: renaming.name },
+                              () => setRenaming(null),
+                            );
+                          }}
+                        >
+                          <input
+                            aria-label={"Rename " + w.name}
+                            required
+                            maxLength={60}
+                            value={renaming.name}
+                            onChange={(e) =>
+                              setRenaming({ ...renaming, name: e.target.value })
+                            }
+                            style={{ width: 150 }}
+                          />
+                          <button className="primary" type="submit">
+                            Save
+                          </button>
+                          <button type="button" onClick={() => setRenaming(null)}>
+                            Cancel
+                          </button>
+                        </form>
+                      ) : (
+                        <button
+                          key={w.id}
+                          type="button"
+                          onClick={() => setRenaming({ id: w.id, name: w.name })}
+                        >
+                          Rename {w.name}
+                        </button>
+                      ),
+                    )}
+                  </div>
+                )}
+              </>
             ) : prices ? (
               <form
+                ref={(el) => {
+                  if (editingRule && el)
+                    el.scrollIntoView?.({ block: "nearest" });
+                }}
                 onSubmit={(e) => {
                   e.preventDefault();
-                  apply({
-                    type: "rate",
-                    item: r.item,
-                    party: r.party,
-                    min: r.min,
-                    price: paise(r.rate),
-                  });
+                  apply(
+                    {
+                      type: "rate",
+                      item: activeRateItem,
+                      party: r.party,
+                      min: r.min,
+                      price: paise(r.rate),
+                      ...(editingRule ? { replace: editingRule } : {}),
+                    },
+                    () => setEditingRule(null),
+                  );
                 }}
               >
+                {editingRule && (
+                  <p className="alert row" style={{ justifyContent: "space-between" }}>
+                    <span>
+                      Editing rate for{" "}
+                      {db.items.find((i) => i.id === editingRule.item)?.name ||
+                        editingRule.item}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setEditingRule(null)}
+                    >
+                      Cancel
+                    </button>
+                  </p>
+                )}
                 <Form
-                  v={r}
+                  v={{ ...r, item: activeRateItem }}
                   set={R}
                   fields={[
                     ["item", "Product", choices(db.items)],
@@ -238,16 +342,32 @@ export function Warehouses({ db, apply, Form, Table, csv }) {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  apply({ type: "transfer", ...v }, () =>
-                    V({ ...v, qty: 1, note: "", serials: "", batch: "" }),
+                  apply(
+                    {
+                      type: "transfer",
+                      ...v,
+                      item: activeTransferItem,
+                      to: activeTo,
+                    },
+                    () =>
+                      V({
+                        ...v,
+                        item: activeTransferItem,
+                        to: activeTo,
+                        date: date(),
+                        qty: 1,
+                        note: "",
+                        serials: "",
+                        batch: "",
+                      }),
                   );
                 }}
               >
                 <Form
-                  v={v}
+                  v={{ ...v, item: activeTransferItem, to: activeTo }}
                   set={(n) =>
                     V(
-                      n.item !== v.item || n.from !== v.from
+                      n.item !== activeTransferItem || n.from !== v.from
                         ? { ...n, serials: "", batch: "" }
                         : n,
                     )
@@ -261,7 +381,12 @@ export function Warehouses({ db, apply, Form, Table, csv }) {
                       "qty",
                       "Transfer quantity",
                       "number",
-                      { min: 0.001, step: 0.001, required: true },
+                      {
+                        min: 0.001,
+                        max: item ? available(item, v.from) : undefined,
+                        step: 0.001,
+                        required: true,
+                      },
                     ],
                     ["note", "Reference or reason"],
                   ]}
@@ -275,8 +400,13 @@ export function Warehouses({ db, apply, Form, Table, csv }) {
                 <p>
                   Available at {name(v.from)} ·{" "}
                   {item ? available(item, v.from) : 0} {item?.unit}
+                  {v.from === activeTo &&
+                    " · Choose a different destination warehouse."}
                 </p>
-                <button className="primary" disabled={!item || v.from === v.to}>
+                <button
+                  className="primary"
+                  disabled={!item || v.from === activeTo}
+                >
                   <ArrowRightLeft /> Transfer stock
                 </button>
               </form>
@@ -300,7 +430,12 @@ export function Warehouses({ db, apply, Form, Table, csv }) {
                 onChange={(e) => Q(e.target.value)}
               />
               <button
-                onClick={() => csv([heads, ...visible.map((v) => v.row)])}
+                onClick={() =>
+                  csv(
+                    [heads, ...visible.map((v) => v.raw)],
+                    "warehouses-" + tab.toLowerCase().replace(/\s+/g, "-"),
+                  )
+                }
               >
                 <Download /> Export CSV
               </button>
@@ -315,6 +450,7 @@ export function Warehouses({ db, apply, Form, Table, csv }) {
                         <button
                           onClick={() => {
                             const a = rules[j];
+                            setEditingRule({ ...a });
                             R({
                               item: a.item,
                               party: a.party,

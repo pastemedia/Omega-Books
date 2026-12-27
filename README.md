@@ -4,9 +4,9 @@
 
 Offline billing, inventory and accounting for Windows. Run a single checkout or connect several counters to one company over a private LAN. The host stores the company records locally in SQLite.
 
-**[Download the Windows x64 installer](https://github.com/pastemedia/Omega-Books/releases/download/v3.0.1/Omega-Books-3.0.1-Setup-x64.exe)** · [Release notes and checksum](https://github.com/pastemedia/Omega-Books/releases/tag/v3.0.1) · [Feature guide](GUIDE.md)
+**[Download the Windows x64 installer](https://github.com/pastemedia/Omega-Books/releases/download/v3.1.0/Omega-Books-3.1.0-Setup-x64.exe)** · [Release notes and checksum](https://github.com/pastemedia/Omega-Books/releases/tag/v3.1.0) · [Feature guide](GUIDE.md)
 
-> **3.0.1 preview** · The installer is unsigned. Pilot with a test company on Windows 10 or 11 before using live records. Verify printing, backups and LAN access on your own hardware.
+> **3.1.0** · The installer is unsigned. Pilot with a test company on Windows 10 or 11 before using live records. Verify printing, backups and LAN access on your own hardware.
 
 ## What you can do
 
@@ -38,7 +38,7 @@ Keep the host running and signed in. Only the host should open the shared compan
 Download `SHA256.txt` from the release. In PowerShell, run the following command in your download folder and compare the hash with the installer entry.
 
 ```powershell
-Get-FileHash .\Omega-Books-3.0.1-Setup-x64.exe -Algorithm SHA256
+Get-FileHash .\Omega-Books-3.1.0-Setup-x64.exe -Algorithm SHA256
 ```
 
 ## Build from source

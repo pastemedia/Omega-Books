@@ -96,18 +96,26 @@ const time = (d) =>
   new Date(d + "T12:00").toLocaleDateString("en-IN", {
     day: "numeric",
     month: "short",
+    ...(d && d.slice(0, 4) !== date().slice(0, 4) ? { year: "2-digit" } : {}),
   });
 function Thumb({ i }) {
   return (
     <span className="thumb">
-      {i.img ? <img src={i.img} /> : i.service ? <I.Wrench /> : <I.Package />}
+      {i.img ? (
+        <img src={i.img} alt={i.name || ""} />
+      ) : i.service ? (
+        <I.Wrench />
+      ) : (
+        <I.Package />
+      )}
     </span>
   );
 }
 function Form({ v, set, fields }: any) {
   return (
     <div className="form">
-      {fields.map(([key, title, type = "text", more = {}]) => {
+      {fields.map(([key, title, type = "text", more = {}]: any) => {
+        const isReq = !!more.required;
         let attrs = {
           value: v[key] ?? "",
           onChange: (e) =>
@@ -117,7 +125,9 @@ function Form({ v, set, fields }: any) {
                 type === "checkbox"
                   ? e.target.checked
                   : type === "number"
-                    ? +e.target.value
+                    ? e.target.value === ""
+                      ? ""
+                      : +e.target.value
                     : e.target.value,
             }),
           ...more,
@@ -125,6 +135,7 @@ function Form({ v, set, fields }: any) {
         return (
           <label key={key}>
             {title}
+            {isReq ? " *" : ""}
             {Array.isArray(type) ? (
               <select aria-label={title} {...attrs}>
                 {type.map((a) =>
@@ -139,6 +150,7 @@ function Form({ v, set, fields }: any) {
               </select>
             ) : (
               <input
+                aria-label={title}
                 min={type === "number" ? 0 : undefined}
                 step="any"
                 type={type}
@@ -152,65 +164,88 @@ function Form({ v, set, fields }: any) {
     </div>
   );
 }
-function Picture({ v, set, k = "img" }) {
+function Picture({ v, set, k = "img", onError }: any) {
   return (
-    <label>
-      {k === "img"
-        ? "Upload image"
-        : k === "logo"
-          ? "Company logo"
-          : "Signature"}
-      <input
-        type="file"
-        accept="image/jpeg,image/png,image/webp,image/gif"
-        onChange={(e) => {
-          const f = e.target.files[0];
-          if (!f) return;
-          if (
-            !["image/jpeg", "image/png", "image/webp", "image/gif"].includes(
-              f.type,
-            ) ||
-            f.size > 10000000
-          )
-            return alert("Choose a JPEG, PNG, GIF or WebP under 10 MB.");
-          let img = new Image();
-          img.onerror = () => {
-            URL.revokeObjectURL(img.src);
-            alert("Unable to read image");
-          };
-          img.onload = () => {
-            let c = document.createElement("canvas"),
-              r = Math.min(1, 320 / Math.max(img.width, img.height));
-            c.width = img.width * r;
-            c.height = img.height * r;
-            c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-            set({ ...v, [k]: c.toDataURL("image/webp", 0.9) });
-            URL.revokeObjectURL(img.src);
-          };
-          img.src = URL.createObjectURL(f);
-        }}
-      />
-    </label>
+    <div>
+      <label>
+        {k === "img"
+          ? "Upload image"
+          : k === "logo"
+            ? "Company logo"
+            : "Signature"}
+        <input
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/gif"
+          onChange={(e) => {
+            const f = e.target.files[0];
+            if (!f) return;
+            const notify = (m) => (onError ? onError(m, true) : alert(m));
+            if (
+              !["image/jpeg", "image/png", "image/webp", "image/gif"].includes(
+                f.type,
+              ) ||
+              f.size > 10000000
+            )
+              return notify("Choose a JPEG, PNG, GIF or WebP under 10 MB.");
+            let img = new Image();
+            img.onerror = () => {
+              URL.revokeObjectURL(img.src);
+              notify("Unable to read image");
+            };
+            img.onload = () => {
+              let c = document.createElement("canvas"),
+                r = Math.min(1, 320 / Math.max(img.width, img.height));
+              c.width = img.width * r;
+              c.height = img.height * r;
+              c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+              set({ ...v, [k]: c.toDataURL("image/webp", 0.9) });
+              URL.revokeObjectURL(img.src);
+            };
+            img.src = URL.createObjectURL(f);
+          }}
+        />
+      </label>
+      {v[k] && (
+        <div className="row" style={{ marginTop: 8, justifyContent: "flex-start" }}>
+          <img
+            src={v[k]}
+            alt="Preview"
+            style={{ width: 52, height: 52, objectFit: "contain", borderRadius: 8, border: "1px solid var(--border)" }}
+          />
+          <button type="button" onClick={() => set({ ...v, [k]: "" })}>
+            Remove image
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
-function Table({ heads, rows, click }: any) {
+function Table({ heads, rows, click, pageSize = 100 }: any) {
+  const [limit, setLimit] = React.useState(pageSize);
+  React.useEffect(() => {
+    setLimit(pageSize);
+  }, [rows.length, pageSize]);
+  const shown = rows.length > limit ? rows.slice(0, limit) : rows;
   return (
     <div className="scroll">
       <table>
         <thead>
           <tr>
-            {heads.map((h) => (
-              <th key={h}>{h}</th>
+            {heads.map((h, idx) => (
+              <th key={h + "-" + idx}>{h}</th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {rows.map((row, i) => (
+          {shown.map((row, i) => (
             <tr
               key={i}
               tabIndex={click ? 0 : undefined}
               onKeyDown={(e) => {
-                if (e.key === "Enter") click?.(i);
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  click?.(i);
+                }
               }}
               onClick={() => click?.(i)}
             >
@@ -222,10 +257,20 @@ function Table({ heads, rows, click }: any) {
         </tbody>
       </table>
       {!rows.length && <p>No records yet</p>}
+      {rows.length > limit && (
+        <div className="row tableMeta">
+          <span>
+            Showing {shown.length} of {rows.length}
+          </span>
+          <button type="button" onClick={() => setLimit(limit + pageSize)}>
+            Show more
+          </button>
+        </div>
+      )}
     </div>
   );
 }
-function csv(rows) {
+function csv(rows, name = "") {
   let a = document.createElement("a");
   a.href = URL.createObjectURL(
     new Blob(
@@ -250,7 +295,10 @@ function csv(rows) {
       { type: "text/csv" },
     ),
   );
-  a.download = "Omega Books-" + date() + ".csv";
+  const slug = name
+    ? "-" + String(name).replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-|-$/g, "")
+    : "";
+  a.download = "Omega Books" + slug + "-" + date() + ".csv";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
@@ -288,23 +336,28 @@ function App() {
     [view, W] = state("Grid"),
     [category, A] = state("All"),
     [msg, H] = state(""),
+    [msgErr, setMsgErr] = state(false),
     [theme, T] = state(localStorage.theme || "System"),
     [printers, J] = state([]),
     [period, U] = state(7),
     [range, F] = state({ from: "", to: "" }),
-    [history, L] = state([]);
+    [history, L] = state([]),
+    [locked, setLocked] = state(false);
   let timer = React.useRef<any>(null),
-    busy = React.useRef(false);
-  function flash(t) {
-    H(String(t.message || t));
+    busy = React.useRef(false),
+    lanCreds = React.useRef<any>(null);
+  function flash(t, isError?) {
+    const err = isError ?? t instanceof Error;
+    H(String(t?.message || t));
+    setMsgErr(err);
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => H(""), 3600);
+    timer.current = setTimeout(() => H(""), err ? 8000 : 4000);
   }
   async function run(fn) {
     try {
       await fn();
     } catch (e) {
-      flash(e);
+      flash(e, true);
     }
   }
   async function open(id = "Demo", user = "Demo", pw = "", create = false) {
@@ -325,11 +378,14 @@ function App() {
         manufacturing: industry === "Manufacturer",
       };
     }
+    let recoveryCode = "";
     if (desk) {
       const joining = v.lan === true && !create && id !== "Demo";
       let r = joining
         ? await desk("lanJoin", v.code, user, pw)
         : await desk("open", id, user, pw, data);
+      lanCreds.current = joining ? { code: v.code, user, pw } : null;
+      recoveryCode = r.recoveryCode || "";
       setNetwork(joining ? "LAN staff" : "");
       setOffline(false);
       data = r.data;
@@ -342,16 +398,39 @@ function App() {
     display(false);
     receipt(null);
     setDemo(id === "Demo");
+    setLocked(false);
     L([]);
     D(data);
-    B("");
     P("Overview");
     X(blank());
     Q("");
     A("All");
     F({ from: "", to: "" });
+    if (recoveryCode) modal("Recovery code", { code: recoveryCode });
+    else B("");
+  }
+  async function reconnectLan() {
+    if (!desk || !lanCreds.current) return login();
+    try {
+      const { code, user, pw } = lanCreds.current;
+      const r = await desk("lanJoin", code, user, pw);
+      setOffline(false);
+      setNetwork("LAN staff");
+      D(r.data);
+      R(r.role);
+      setUsername(r.user);
+      flash("Reconnected to LAN host");
+    } catch (e) {
+      flash(e, true);
+      login();
+    }
   }
   async function login() {
+    if (
+      network === "LAN host" &&
+      !confirm("LAN sharing is active. Signing out will disconnect all staff terminals. Continue?")
+    )
+      return;
     if (
       db &&
       (x.lines.length || x.amount) &&
@@ -360,11 +439,13 @@ function App() {
       )
     )
       return;
+    lanCreds.current = null;
     display(false);
     receipt(null);
     let list = desk ? await desk("list") : [];
     setNetwork("");
     setOffline(false);
+    setLocked(false);
     C(list);
     D(null);
     G({});
@@ -372,6 +453,10 @@ function App() {
     V({ company: list.find((i) => i !== "Demo") || "Demo", user: "Owner" });
     B("Company");
   }
+  effect(() => {
+    const off = (window as any).onDisplayClosed?.(() => display(false));
+    return () => off?.();
+  }, []);
   effect(() => {
     run(async () => {
       if (desk && (await desk("list")).some((n) => n !== "Demo")) await login();
@@ -614,16 +699,17 @@ function App() {
     B(name);
   }
   const [dueOnly, showDue] = state(false);
-  function go(p, reminders = false) {
+  function go(p, reminders = false, keepRange = false) {
     showDue(reminders === true);
     if (!visiblePage(p)) return flash("Module unavailable");
     more(100);
-    L([...history, page]);
+    L((prev) => (prev.at(-1) === page ? prev : [...prev.slice(-49), page]));
     P(p);
     B("");
     Q("");
     A("All");
     S(0);
+    if (!keepRange && p !== page) F({ from: "", to: "" });
     if (p === pos) focus("#search");
     if (p === "Settings")
       G({
@@ -724,7 +810,11 @@ function App() {
     );
     save({ ...db, settings: updated }, "Settings", () => {
       G({ ...prefs, ...brand, printProfiles: updated.printProfiles });
-      B("");
+      if (v.sample) B("");
+      else {
+        V({ ...v, layoutDraft: {} });
+        flash("Print defaults saved");
+      }
     });
   }
   function commit(print = false) {
@@ -850,9 +940,10 @@ function App() {
             )}
             <button
               title="Move table"
+              aria-label="Move table"
               onClick={() => modal("Move table", { order: h })}
             >
-              <I.ArrowRightLeft />
+              <I.ArrowRightLeft /> Move
             </button>
           </div>
         </div>
@@ -901,8 +992,6 @@ function App() {
             </div>
           </>
         )}
-        <h3>Kitchen tickets</h3>
-        <p>Open any ticket below to reprint it.</p>
       </article>
     );
   }
@@ -983,13 +1072,18 @@ function App() {
     calc.error = e.message;
   }
   const payTotal = calc.total - (calc.reward?.gift || 0);
+  const lastValidBill = React.useRef<any>(null);
   function customerBill() {
     const empty = { name: s.name, lines: [], total: 0 };
-    if (page !== pos || x.kind !== "Sale" || calc.error) return empty;
+    if (page !== pos || x.kind !== "Sale") return empty;
+    if (calc.error) return lastValidBill.current || empty;
     const saved = !x.lines.length && lastSale;
-    if (!saved && !x.lines.length) return empty;
+    if (!saved && !x.lines.length) {
+      lastValidBill.current = null;
+      return empty;
+    }
     const bill = saved || calc;
-    return {
+    const payload = {
       name: s.name,
       saved: saved?.no || "",
       total: bill.total,
@@ -1009,6 +1103,8 @@ function App() {
         total: l.net + l.tax,
       })),
     };
+    lastValidBill.current = payload;
+    return payload;
   }
   async function toggleDisplay() {
     try {
@@ -1023,7 +1119,7 @@ function App() {
       receipt(null);
       return;
     }
-    const t = setTimeout(() => receipt(null), 15000);
+    const t = setTimeout(() => receipt(null), 6000);
     return () => clearTimeout(t);
   }, [lastSale, x, page]);
   effect(() => {
@@ -1152,18 +1248,34 @@ function App() {
     F7: ["Recall", () => modal("Held bills")],
     F8: [
       "Payment",
-      () =>
-        !["Production", "Adjustment", "Sales order"].includes(x.kind) &&
-        modal("Payment"),
+      () => {
+        if (
+          [
+            "Production",
+            "Adjustment",
+            "Sales order",
+            "Purchase order",
+            "Quotation",
+            "Proforma",
+            "Delivery challan",
+            "KOT",
+          ].includes(x.kind) ||
+          (!x.lines.length && !x.amount) ||
+          calc.error
+        )
+          return;
+        modal("Payment");
+      },
     ],
     F9: ["Save & print", () => commit(true)],
     F10: ["Discount", () => focus("#discount")],
     F11: [
       "Full screen",
       () =>
-        document.fullscreenElement
+        (document.fullscreenElement
           ? document.exitFullscreen()
-          : document.documentElement.requestFullscreen(),
+          : document.documentElement.requestFullscreen()
+        )?.catch?.(() => {}),
     ],
     F12: ["Print settings", () => go("Settings")],
     "Ctrl+k": ["Search", () => modal("Search", { query: "" })],
@@ -1183,7 +1295,7 @@ function App() {
             ? $("dialog #submit")?.click()
             : page === pos
               ? hold()
-              : $("form #submit")?.click(),
+              : $("main #submit, form #submit")?.click(),
     ],
     "Ctrl+p": [
       "Print",
@@ -1195,6 +1307,11 @@ function App() {
       () => {
         let d = popup === "Print preview" ? v : docs[0];
         if (d && !d.sample && types.includes(d.kind) && allowedKind(d.kind)) {
+          if (
+            (x.lines.length || x.amount) &&
+            !confirm("Replace current draft with duplicate?")
+          )
+            return;
           X({
             ...blank(d.kind),
             party: d.party,
@@ -1214,12 +1331,27 @@ function App() {
   };
   effect(() => {
     function key(e) {
-      if (!db) return;
+      if (!db || locked) return;
+      if (e.altKey && e.key === "ArrowLeft") {
+        const p = history.at(-1);
+        if (p) {
+          go(p);
+          L(history.slice(0, -1));
+        }
+        return;
+      }
+      if (e.altKey || (e.shiftKey && e.key.length > 1 && e.key !== "Enter"))
+        return;
       let k =
-        (e.ctrlKey ? "Ctrl+" : "") +
+        (e.ctrlKey || e.metaKey ? "Ctrl+" : "") +
         (e.key.length === 1 ? e.key.toLowerCase() : e.key);
+      if (e.shiftKey && (e.ctrlKey || e.metaKey)) return;
       if (e.target.dataset.capture) {
-        if (k === "Escape") return B("");
+        if (k === "Escape") {
+          e.preventDefault();
+          e.target.blur();
+          return;
+        }
         e.preventDefault();
         if (!e.repeat && /^(F([1-9]|1[0-2])|Ctrl\+[a-z123])$/.test(k)) {
           const target = e.target.dataset.capture,
@@ -1238,32 +1370,41 @@ function App() {
       if (k === "Escape") {
         if (popup) B("");
         else if (q) Q("");
-        else go("Overview");
         return;
       }
-      if (e.altKey && e.key === "ArrowLeft") {
-        const p = history.at(-1);
-        if (p) {
-          go(p);
-          L(history.slice(0, -1));
-        }
-        return;
-      }
-      if (
-        ["ArrowUp", "ArrowDown"].includes(k) &&
-        !["SELECT", "TEXTAREA"].includes(e.target.tagName) &&
-        e.target.type !== "number"
-      ) {
-        let a = Array.from(
-          document.querySelectorAll<HTMLElement>(
-            popup ? "dialog .result" : "main .product, main tr[tabindex]",
-          ),
-        );
-        if (a.length) {
-          e.preventDefault();
-          let i = a.indexOf(e.target);
-          a[(i + (k === "ArrowUp" ? -1 : 1) + a.length) % a.length].focus();
-          return;
+      if (["ArrowUp", "ArrowDown"].includes(k)) {
+        if (popup === "Search") {
+          const a = Array.from(
+            document.querySelectorAll<HTMLElement>("dialog .result"),
+          );
+          if (a.length) {
+            const idx = a.indexOf(e.target);
+            if (e.target.tagName === "INPUT" && k === "ArrowDown") {
+              e.preventDefault();
+              a[0].focus();
+              return;
+            }
+            if (idx >= 0) {
+              e.preventDefault();
+              if (k === "ArrowUp" && idx === 0)
+                document.querySelector<HTMLInputElement>("dialog input")?.focus();
+              else
+                a[(idx + (k === "ArrowUp" ? -1 : 1) + a.length) % a.length].focus();
+              return;
+            }
+          }
+        } else if (!["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) {
+          let a = Array.from(
+            document.querySelectorAll<HTMLElement>(
+              popup ? "dialog .result" : "main .product, main tr[tabindex]",
+            ),
+          );
+          if (a.length) {
+            e.preventDefault();
+            let i = a.indexOf(e.target);
+            a[(i + (k === "ArrowUp" ? -1 : 1) + a.length) % a.length].focus();
+            return;
+          }
         }
       }
       if (
@@ -1304,7 +1445,9 @@ function App() {
       ) {
         e.preventDefault();
         let inputs = Array.from(
-          document.querySelectorAll<HTMLElement>("main input,main select"),
+          document.querySelectorAll<HTMLElement>(
+            "main input:not(:disabled):not([hidden]):not([type=hidden]),main select:not(:disabled)",
+          ),
         );
         inputs[inputs.indexOf(e.target) + 1]?.focus();
       }
@@ -1327,8 +1470,9 @@ function App() {
   effect(() => {
     if (popup) {
       let d = document.querySelector("dialog");
-      d?.showModal();
+      if (d && !d.open) d.showModal();
       if (popup === "Print preview") $("dialog select")?.focus();
+      else if (popup === "Keyboard") $("dialog button")?.focus();
       else $("dialog input:not([type=checkbox]),dialog .result")?.focus();
     }
   }, [popup]);
@@ -1383,11 +1527,7 @@ function App() {
         const length = thermal
           ? Math.min(
               3000,
-              Math.ceil(
-                ($(".invoice").scrollHeight * 25.4) / 96 +
-                  Number(p.margin) * 2 +
-                  3,
-              ),
+              Math.ceil(($(".invoice").scrollHeight * 25.4) / 96 + 3),
             )
           : height;
         await desk(pdf ? "pdf" : "print", printer || "", {
@@ -1412,7 +1552,13 @@ function App() {
           </>,
           d.person?.name || d.operator || "Walk-in",
           time(d.date),
-          <em className={outstanding(d) > 0 ? "due" : ""}>
+          <em
+            className={
+              ["Sale", "Purchase"].includes(d.kind) && outstanding(d) > 0
+                ? "due"
+                : ""
+            }
+          >
             {d.kind === "Sales order"
               ? salesProgress(db, d, (dispatches ??= fulfilmentIndex(db)))
                   .status
@@ -1555,6 +1701,7 @@ function App() {
           ].map(([title, n, Icon, color, hint]: any, i) => (
             <button
               key={i}
+              disabled={role === "Cashier" && i === 1}
               onClick={() =>
                 go(["Sales", "Payments", "Parties", "Inventory"][i])
               }
@@ -1578,7 +1725,11 @@ function App() {
             <article>
               <div className="row">
                 <h3>Sales overview</h3>
-                <select value={period} onChange={(e) => U(+e.target.value)}>
+                <select
+                  aria-label="Sales overview period"
+                  value={period}
+                  onChange={(e) => U(+e.target.value)}
+                >
                   {[7, 14, 30].map((i) => (
                     <option key={i} value={i}>
                       Last {i} days
@@ -1589,13 +1740,18 @@ function App() {
               <strong>{M(sum(days, (d) => d.val))}</strong>
               <div className="graph">
                 <div>
-                  {[4, 3, 2, 1, 0].map((n) => (
-                    <small key={n}>
-                      {(max * n) / 400 >= 1000
-                        ? "₹" + (max * n) / 400000 + "k"
-                        : M((max * n) / 4)}
-                    </small>
-                  ))}
+                  {[4, 3, 2, 1, 0].map((n) => {
+                    const rupees = (max * n) / 400;
+                    return (
+                      <small key={n}>
+                        {rupees >= 100000
+                          ? "₹" + (rupees / 100000).toFixed(1) + "L"
+                          : rupees >= 1000
+                            ? "₹" + (rupees / 1000).toFixed(rupees >= 10000 ? 0 : 1) + "k"
+                            : M((max * n) / 4)}
+                      </small>
+                    );
+                  })}
                 </div>
                 <svg viewBox="0 0 680 173" preserveAspectRatio="none">
                   <defs>
@@ -1641,7 +1797,12 @@ function App() {
                 </svg>
                 <footer>
                   {days
-                    .filter((_, i) => i % Math.ceil(period / 7) === 0)
+                    .filter(
+                      (_, i) =>
+                        i === days.length - 1 ||
+                        (i % Math.ceil(period / 6) === 0 &&
+                          days.length - 1 - i >= Math.ceil(period / 10)),
+                    )
                     .map((d) => (
                       <small key={d.day}>{time(d.day)}</small>
                     ))}
@@ -1663,16 +1824,33 @@ function App() {
               <h3>Quick actions</h3>
               <div className="quick">
                 {[
-                  ["New sale", I.ReceiptText, () => start()],
-                  ["Purchase", I.ShoppingBag, () => start("Purchase")],
-                  ["Add item", I.PackagePlus, () => editItem()],
-                  ["Receive", I.Wallet, () => start("Receipt")],
-                ].map(([t, Icon, fn]: any) => (
-                  <button key={t} onClick={fn}>
-                    <Icon />
-                    {t}
-                  </button>
-                ))}
+                  ["New sale", I.ReceiptText, () => start(), true],
+                  [
+                    "Purchase",
+                    I.ShoppingBag,
+                    () => start("Purchase"),
+                    role !== "Cashier",
+                  ],
+                  [
+                    "Add item",
+                    I.PackagePlus,
+                    () => editItem(),
+                    role !== "Cashier",
+                  ],
+                  [
+                    "Receive",
+                    I.Wallet,
+                    () => start("Receipt"),
+                    role !== "Cashier",
+                  ],
+                ]
+                  .filter(([, , , ok]) => ok)
+                  .map(([t, Icon, fn]: any) => (
+                    <button key={t} onClick={fn}>
+                      <Icon />
+                      {t}
+                    </button>
+                  ))}
               </div>
             </article>
             <article>
@@ -1719,26 +1897,35 @@ function App() {
         value={q}
         onChange={(e) => Q(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && page === pos && q.trim()) {
-            const match = q.trim().match(/^(\d+(?:\.\d{1,3})?)\*(.+)$/);
-            const exact = items.find((i) =>
-              [i.barcode, i.sku].includes(q.trim()),
-            );
-            if (exact) return add(exact);
-            if (match) {
-              const found = items.find((i) =>
-                [i.barcode, i.sku].includes(match[2]),
-              );
-              if (!found || !(+match[1] > 0) || +match[1] > 999999)
-                return flash("Check quantity and product code");
-              return add(found, +match[1]);
+          if (e.key !== "Enter" || page !== pos) return;
+          const raw = q.trim();
+          if (!raw) return;
+          const key = raw.toLowerCase();
+          const codeMatches = (i, c) =>
+            [i.barcode, i.sku]
+              .filter(Boolean)
+              .some((v) => String(v).trim().toLowerCase() === c);
+          const exact = items.find((i) => codeMatches(i, key));
+          if (exact) return add(exact);
+          const match = raw.match(/^(\d+(?:\.\d{1,3})?)\*(.+)$/);
+          if (match) {
+            const qty = +match[1],
+              code = match[2].trim().toLowerCase();
+            const found = items.find((i) => codeMatches(i, code));
+            if (!found || !(qty > 0) || qty > 999999) {
+              flash("Check quantity and product code: " + raw, true);
+              (e.target as HTMLInputElement).select();
+              return;
             }
+            return add(found, qty);
           }
-          if (e.key === "Enter" && page === pos && products.length)
-            add(
-              products.find((i) => [i.barcode, i.sku].includes(q)) ||
-                products[0],
-            );
+          if (products.length === 1) return add(products[0]);
+          if (products.length > 1) {
+            document.querySelector<HTMLElement>("main .product, main tr[tabindex]")?.focus();
+            return;
+          }
+          flash("Item not found: " + raw, true);
+          Q("");
         }}
       />
       <kbd>{page === pos ? "F4" : "Ctrl F"}</kbd>
@@ -1808,14 +1995,17 @@ function App() {
             <>
               <button
                 onClick={() =>
-                  csv([
-                    columns,
-                    ...products.map((i) =>
-                      columns.map((k) =>
-                        ["price", "cost"].includes(k) ? i[k] / 100 : i[k],
+                  csv(
+                    [
+                      columns,
+                      ...products.map((i) =>
+                        columns.map((k) =>
+                          ["price", "cost"].includes(k) ? i[k] / 100 : i[k],
+                        ),
                       ),
-                    ),
-                  ])
+                    ],
+                    "Inventory",
+                  )
                 }
               >
                 Export CSV
@@ -1844,6 +2034,7 @@ function App() {
               <button
                 key={i}
                 title={n}
+                aria-label={n + " view"}
                 className={view === n ? "active" : ""}
                 onClick={() => W(n)}
               >
@@ -1887,32 +2078,52 @@ function App() {
         {view === "Table" ? (
           <Table
             heads={["SKU", "Product", "Stock", "Price"]}
-            rows={products
-              .slice(0, maxList)
-              .map((i) => [i.sku, i.name, count(i), M(quote(i))])}
+            rows={products.slice(0, maxList).map((i) => {
+              const q = count(i);
+              return [
+                i.sku,
+                i.name,
+                i.service ? (
+                  "Service"
+                ) : q <= 0 ? (
+                  <span className="outStock">{q} {i.unit}</span>
+                ) : low(i) ? (
+                  <span className="lowStock">{q} {i.unit}</span>
+                ) : (
+                  q + " " + i.unit
+                ),
+                M(quote(i)),
+              ];
+            })}
             click={(j) =>
               page === pos ? add(products[j]) : editItem(products[j])
             }
           />
         ) : (
           <div className={view === "List" ? "list" : "grid"}>
-            {products.slice(0, maxList).map((i) => (
-              <button
-                className="product"
-                key={i.id}
-                onClick={() => (page === pos ? add(i) : editItem(i))}
-              >
-                <Thumb i={i} />
-                <b>
-                  {i.fav ? "★ " : ""}
-                  {i.name}
-                </b>
-                <small>
-                  {i.service ? "Service" : count(i) + " " + i.unit} · {i.sku}
-                </small>
-                <b className="blue">{M(quote(i))}</b>
-              </button>
-            ))}
+            {products.slice(0, maxList).map((i) => {
+              const q = count(i);
+              return (
+                <button
+                  className="product"
+                  key={i.id}
+                  onClick={() => (page === pos ? add(i) : editItem(i))}
+                >
+                  <Thumb i={i} />
+                  <b>
+                    {i.fav ? "★ " : ""}
+                    {i.name}
+                  </b>
+                  <small className={!i.service && q <= 0 ? "outStock" : !i.service && low(i) ? "lowStock" : ""}>
+                    {i.service
+                      ? "Service"
+                      : (q <= 0 ? "Out of stock" : q + " " + i.unit)}{" "}
+                    · {i.sku}
+                  </small>
+                  <b className="blue">{M(quote(i))}</b>
+                </button>
+              );
+            })}
           </div>
         )}
         {products.length > maxList && (
@@ -1934,6 +2145,11 @@ function App() {
         <div>
           {x.kind === "Sale" && (
             <div className="row counterTools">
+              {diningTable(x.table) && (
+                <button onClick={() => go("Restaurant")}>
+                  <I.ArrowLeft /> Back to Restaurant
+                </button>
+              )}
               <button onClick={() => go("Drawer")}>
                 <I.Wallet />
                 {activeShift(db)
@@ -1942,10 +2158,27 @@ function App() {
                 · Ctrl G
               </button>
               {desk && (
-                <button onClick={toggleDisplay}>
-                  <I.Monitor />
-                  {showBill ? "Hide display" : "Customer display"}
-                </button>
+                <>
+                  <button onClick={toggleDisplay}>
+                    <I.Monitor />
+                    {showBill ? "Hide display" : "Customer display"}
+                  </button>
+                  {showBill && (
+                    <button
+                      onClick={() => {
+                        receipt(null);
+                        lastValidBill.current = null;
+                        desk("display", "update", {
+                          name: s.name,
+                          lines: [],
+                          total: 0,
+                        }).catch(() => {});
+                      }}
+                    >
+                      Clear display
+                    </button>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -2002,16 +2235,21 @@ function App() {
           )}
         </div>
         <article>
+          <div className="checkoutBody">
           <div className="row">
-            <select value={x.kind} onChange={(e) => start(e.target.value)}>
+            <select aria-label="Document type" value={x.kind} onChange={(e) => start(e.target.value)}>
               {types.filter(allowedKind).map((k) => (
                 <option key={k}>{k}</option>
               ))}
             </select>
-            <button title="Hold F6" onClick={hold}>
+            <button title="Hold F6" aria-label="Hold bill F6" onClick={hold}>
               <I.Pause /> F6
             </button>
-            <button onClick={() => modal("Held bills")}>
+            <button
+              title="Held bills F7"
+              aria-label={"Held bills (" + db.held.length + ")"}
+              onClick={() => modal("Held bills")}
+            >
               <I.History /> {db.held.length}
             </button>
           </div>
@@ -2019,9 +2257,23 @@ function App() {
             v={x}
             set={(n) =>
               X({
-                ...(n.party !== x.party
-                  ? reprice(db, { ...n, points: 0, rewardSource: "" })
-                  : n),
+                ...(n.site !== x.site
+                  ? {
+                      ...n,
+                      lines: n.lines.map((l) =>
+                        l.batch || l.serials || l.expiry
+                          ? { ...l, batch: "", serials: "", expiry: "" }
+                          : l,
+                      ),
+                    }
+                  : n.party !== x.party
+                    ? reprice(db, {
+                        ...n,
+                        points: 0,
+                        rewardSource: "",
+                        ...(!n.party ? { dueDate: "" } : {}),
+                      })
+                    : n),
                 target:
                   x.target === "advance"
                     ? "advance"
@@ -2238,10 +2490,28 @@ function App() {
                           : Math.round(l.price * l.qty),
                       )}
                     </b>
-                    <button title="Remove" onClick={() => line(j, null)}>
+                    <button
+                      title="Remove"
+                      aria-label={"Remove " + l.name}
+                      onClick={() => line(j, null)}
+                    >
                       <I.X />
                     </button>
                   </div>
+                  {(() => {
+                    const src = items.find((i) => i.id === l.id);
+                    const outKinds = ["Sale", "Delivery challan", "Purchase return", "Sales order"];
+                    if (src && !src.service && outKinds.includes(x.kind)) {
+                      const avail = available(src, x.site);
+                      if (+l.qty > avail)
+                        return (
+                          <small className="outStock">
+                            Only {avail} {src.unit} available
+                          </small>
+                        );
+                    }
+                    return null;
+                  })()}
                 </div>
               ))}
               {!x.lines.length && <p>Add products to begin</p>}
@@ -2249,11 +2519,13 @@ function App() {
                 Subtotal <b>{M(calc.subtotal)}</b>
               </div>
               <div className="row">
-                Discount · F10
+                Discount (₹) · F10
                 <input
+                  aria-label="Discount"
                   disabled={making}
                   id="discount"
                   type="number"
+                  min="0"
                   value={x.discount}
                   onChange={(e) => X({ ...x, discount: e.target.value })}
                 />
@@ -2268,6 +2540,8 @@ function App() {
               </div>
             </>
           )}
+          </div>
+          <div className="checkoutFoot">
           {x.kind === "Sale" && (
             <div className="actions">
               {allowedKind("KOT") && (
@@ -2280,7 +2554,9 @@ function App() {
                 <I.Split />
                 Split bill · Ctrl L
               </button>
-              {(x.lines.length > 0 || x.sent?.length > 0) && (
+              {(x.lines.length > 0 ||
+                x.sent?.length > 0 ||
+                db.held.some((h) => h.id === x.id)) && (
                 <button onClick={() => modal("Cancel order")}>
                   Cancel order
                 </button>
@@ -2289,10 +2565,17 @@ function App() {
           )}
           <h2 className="row">
             {calc.reward?.gift ? "After voucher" : "Total"}{" "}
-            <span>{calc.error || M(payTotal)}</span>
+            <span className={calc.error ? "outStock" : ""}>
+              {calc.error || M(payTotal)}
+            </span>
           </h2>
           <div className="row">
-            <button onClick={() => commit(true)}>Save & print · F9</button>
+            <button
+              disabled={(!x.lines.length && !x.amount) || !!calc.error}
+              onClick={() => commit(true)}
+            >
+              Save & print · F9
+            </button>
             {x.kind === "Sales order" ? (
               <button className="primary" onClick={() => commit()}>
                 Save sales order
@@ -2306,10 +2589,24 @@ function App() {
                 Post · Ctrl Enter
               </button>
             ) : (
-              <button className="primary" onClick={() => modal("Payment")}>
+              <button
+                className="primary"
+                disabled={
+                  (!x.lines.length && !x.amount) ||
+                  !!calc.error ||
+                  [
+                    "Quotation",
+                    "Proforma",
+                    "Delivery challan",
+                    "KOT",
+                  ].includes(x.kind)
+                }
+                onClick={() => modal("Payment")}
+              >
                 Payment · F8
               </button>
             )}
+          </div>
           </div>
         </article>
       </div>
@@ -2373,20 +2670,32 @@ function App() {
                   d.second ? d.secondary || "UPI" : "",
                   d.second || 0,
                 ]),
-              ])
+              ], page)
             }
           >
             <I.Download /> CSV
           </button>
         </div>
-        <Form
-          v={range}
-          set={F}
-          fields={[
-            ["from", "From", "date"],
-            ["to", "To", "date"],
-          ]}
-        />
+        <div className="row" style={{ alignItems: "end" }}>
+          <div style={{ flex: 1 }}>
+            <Form
+              v={range}
+              set={F}
+              fields={[
+                ["from", "From", "date"],
+                ["to", "To", "date"],
+              ]}
+            />
+          </div>
+          {(range.from || range.to) && (
+            <button
+              style={{ marginBottom: 16 }}
+              onClick={() => F({ from: "", to: "" })}
+            >
+              Clear dates
+            </button>
+          )}
+        </div>
         <div className="tabs">
           {map[page]
             ?.filter((k) => types.includes(k) && allowedKind(k))
@@ -2514,7 +2823,19 @@ function App() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                save({ ...db, settings: v }, "Settings");
+                save(
+                  {
+                    ...db,
+                    settings: {
+                      ...v,
+                      tables:
+                        v.tables === "" || v.tables === undefined
+                          ? undefined
+                          : +v.tables,
+                    },
+                  },
+                  "Settings",
+                );
               }}
             >
               <Form
@@ -2542,6 +2863,8 @@ function App() {
                     { min: 1, max: 100, step: 1, placeholder: "10" },
                   ],
                   ["address", "Address"],
+                  ["city", "City"],
+                  ["pin", "PIN code"],
                   ["state", "State"],
                   ["gst", "GSTIN"],
                   ["tax", "Tax scheme", ["Regular", "Composition", "Non-GST"]],
@@ -2592,13 +2915,17 @@ function App() {
                   <button
                     onClick={() =>
                       run(async () => {
-                        {
-                          let n = await desk("restore");
-                          if (n) {
-                            D(n);
-                            X(blank());
-                            go("Overview");
-                          }
+                        let res = await desk("restore");
+                        if (res) {
+                          const data = res.data || res;
+                          D(data);
+                          X(blank());
+                          go("Overview");
+                          flash(
+                            res.safetyFile
+                              ? "Backup restored · Safety copy: " + res.safetyFile
+                              : "Backup restored",
+                          );
                         }
                       })
                     }
@@ -2616,13 +2943,37 @@ function App() {
   function submit(e) {
     e.preventDefault();
     run(async () => {
-      if (
-        popup === "Company" &&
-        !v.lan &&
-        v.company === "+" &&
-        (!v.name?.trim() || companies.includes(v.name) || v.name === "Demo")
-      )
-        throw Error("Choose a unique company name");
+      if (popup === "Unlock") {
+        await desk("unlock", v.password || "");
+        setLocked(false);
+        V({});
+        B("");
+        flash("Unlocked");
+        return;
+      }
+      if (popup === "Company" && v.recover) {
+        if (v.password !== v.confirm)
+          throw Error("Passwords do not match");
+        const res = await desk(
+          "recover",
+          v.company,
+          v.recoveryCode,
+          v.password,
+        );
+        modal("Recovery code", {
+          code: res.recoveryCode,
+          reset: true,
+          user: res.user,
+        });
+        return;
+      }
+      if (popup === "Company" && !v.lan && v.company === "+") {
+        const trimmed = v.name?.trim();
+        if (!trimmed || companies.includes(trimmed) || trimmed === "Demo")
+          throw Error("Choose a unique company name");
+        if (v.password !== v.confirm)
+          throw Error("Passwords do not match");
+      }
       if (popup === "Company")
         return open(
           v.lan ? "LAN" : v.company === "+" ? v.name.trim() : v.company,
@@ -2649,6 +3000,7 @@ function App() {
         return;
       }
       if (popup === "Item") {
+        const bom = (v.bom || []).map((p) => ({ ...p, qty: +p.qty }));
         if (
           items.some(
             (i) =>
@@ -2659,21 +3011,40 @@ function App() {
         )
           throw Error("Duplicate code");
         if (
-          v.bom.some((p) => !p.id || !(p.qty > 0)) ||
-          new Set(v.bom.map((p) => p.id)).size !== v.bom.length
+          bom.some((p) => !p.id || !(p.qty > 0)) ||
+          new Set(bom.map((p) => p.id)).size !== bom.length
         )
           throw Error("Check recipe");
-        let i = { ...v, price: paise(v.sell), cost: paise(v.buy) };
+        let i = {
+          ...v,
+          bom,
+          stock: +(v.stock || 0),
+          rate: +(v.rate || 0),
+          reorder:
+            v.reorder === "" || v.reorder === undefined
+              ? undefined
+              : +v.reorder,
+          price: paise(v.sell || 0),
+          cost: paise(v.buy || 0),
+        };
         return save(
           { ...db, items: [i, ...items.filter((p) => p.id !== i.id)] },
           "Inventory",
         );
       }
-      if (popup === "Party")
+      if (popup === "Party") {
+        const partyRecord = {
+          ...v,
+          limit: v.limit === "" || v.limit === undefined ? 0 : +v.limit,
+        };
         return save(
-          { ...db, parties: [v, ...parties.filter((p) => p.id !== v.id)] },
+          {
+            ...db,
+            parties: [partyRecord, ...parties.filter((p) => p.id !== v.id)],
+          },
           "Party",
         );
+      }
     });
   }
   const required = { required: true };
@@ -2726,16 +3097,32 @@ function App() {
       } catch (e) {
         error = e.message;
       }
+      const orderTotal = calc.error ? 0 : calc.total;
       return (
         <>
           <p>
             Enter quantities for this guest. Remaining items stay on hold. The
             discount is shared by item value.
           </p>
-          {x.lines.map((l) => (
-            <label className="row splitline" key={l.id}>
+          {orderTotal > 0 && (
+            <div className="tabs">
+              <small>Equal share guide:</small>
+              {[2, 3, 4].map((n) => (
+                <button
+                  type="button"
+                  key={n}
+                  onClick={() => flash(`÷ ${n} guests = ${M(Math.round(orderTotal / n))} each`)}
+                >
+                  {n} ways ({M(Math.round(orderTotal / n))})
+                </button>
+              ))}
+            </div>
+          )}
+          {x.lines.map((l, idx) => (
+            <label className="row splitline" key={l.id + "-" + idx}>
               <b>
-                {l.name} · {l.qty} available
+                {l.name}
+                {l.batch ? " (" + l.batch + ")" : ""} · {l.qty} available
               </b>
               <input
                 aria-label={"Bill " + l.name}
@@ -2744,9 +3131,9 @@ function App() {
                 max={l.qty}
                 step=".001"
                 placeholder="0"
-                value={v.counts[l.id] ?? ""}
+                value={v.counts[String(idx)] ?? ""}
                 onChange={(e) =>
-                  V({ ...v, counts: { ...v.counts, [l.id]: e.target.value } })
+                  V({ ...v, counts: { ...v.counts, [String(idx)]: e.target.value } })
                 }
               />
             </label>
@@ -2766,7 +3153,7 @@ function App() {
               </button>
             </>
           ) : (
-            <p>{error}</p>
+            <p className="alert" role="alert">{error}</p>
           )}
         </>
       );
@@ -2851,12 +3238,69 @@ function App() {
           </button>
         </section>
       );
+    if (popup === "Desktop features")
+      return (
+        <>
+          <p>
+            Multi-company switching, Staff accounts, Scheduled Backups, LAN
+            sharing, and Direct NIC filing are available in the Windows desktop
+            app.
+          </p>
+          <p>
+            This browser preview stores demo data locally in your browser. Use
+            Settings to customize appearance, density, and invoice templates.
+          </p>
+          <div className="tabs">
+            <button className="primary" onClick={() => go("Settings")}>
+              Open Settings
+            </button>
+            <button onClick={() => B("")}>Close</button>
+          </div>
+        </>
+      );
+    if (popup === "Recovery code")
+      return (
+        <>
+          <p>
+            {v.reset
+              ? `Owner password for ${v.user} has been reset. Save this NEW one-time recovery code:`
+              : "Save this one-time Owner recovery code in a safe place outside this computer. It is the only way to reset a forgotten Owner password."}
+          </p>
+          <input
+            readOnly
+            aria-label="Owner recovery code"
+            value={v.code}
+            onFocus={(e) => e.target.select()}
+            style={{ width: "100%", fontFamily: "monospace", fontSize: 16, textAlign: "center", marginBottom: 12 }}
+          />
+          <div className="tabs">
+            <button
+              type="button"
+              onClick={() =>
+                navigator.clipboard
+                  .writeText(v.code)
+                  .then(() => flash("Recovery code copied"))
+                  .catch(flash)
+              }
+            >
+              <I.Copy size={16} /> Copy code
+            </button>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => (v.reset ? login() : B(""))}
+            >
+              {v.reset ? "Back to sign in" : "I saved this code"}
+            </button>
+          </div>
+        </>
+      );
     if (popup === "Keyboard")
       return (
         <>
           <p>
             Select a key field and press F1–F12 or Ctrl + letter. Existing
-            assignments swap. Printed hints show defaults.
+            assignments swap. Press Escape inside a field to cancel editing.
           </p>
           <button
             onClick={() => {
@@ -2869,7 +3313,12 @@ function App() {
           <Table
             heads={["Key", "Action"]}
             rows={Object.entries(keys).map(([k, v]: any) => [
-              <input readOnly data-capture={k} value={bindings[k] || k} />,
+              <input
+                readOnly
+                aria-label={"Shortcut for " + v[0]}
+                data-capture={k}
+                value={bindings[k] || k}
+              />,
               v[0],
             ])}
           />
@@ -2907,23 +3356,53 @@ function App() {
       return (
         <Table
           heads={["When", "User", "Action"]}
-          rows={v.rows.map((r) => [r.at, r.user, r.action])}
+          rows={v.rows.map((r) => [
+            new Date(r.at).toLocaleString(),
+            r.user,
+            r.action,
+          ])}
         />
       );
     if (popup === "Held bills")
       return db.held.length ? (
-        db.held.map((h) => (
-          <button
-            className="result"
-            key={h.id}
-            onClick={() => {
-              recall(h);
-            }}
-          >
-            {h.kind} · {h.table || h.date} · {h.lines.length} items{" "}
-            {M(heldTotal(h))}
-          </button>
-        ))
+        db.held.map((h) => {
+          const pName = parties.find((p) => p.id === h.party)?.name || "";
+          const summary = cash.includes(h.kind)
+            ? "Amount " + M(paise(h.amount || 0))
+            : h.lines.length + " items";
+          return (
+            <div className="row" key={h.id} style={{ borderBottom: "1px solid var(--border)", padding: "6px 0" }}>
+              <button
+                className="result"
+                style={{ flex: 1 }}
+                onClick={() => recall(h)}
+              >
+                <span>
+                  <b>{h.kind}</b> · {h.table || h.date}
+                  {pName ? " · " + pName : ""} · {summary}
+                </span>
+                <b>{M(heldTotal(h))}</b>
+              </button>
+              <button
+                type="button"
+                aria-label={"Discard held " + h.kind}
+                onClick={() => {
+                  if (!confirm("Discard this held " + h.kind.toLowerCase() + "?"))
+                    return;
+                  save(
+                    { ...db, held: db.held.filter((row) => row.id !== h.id) },
+                    "Hold",
+                    () => {
+                      if (x.id === h.id) X(blank());
+                    },
+                  );
+                }}
+              >
+                Discard
+              </button>
+            </div>
+          );
+        })
       ) : (
         <p>No held bills</p>
       );
@@ -3041,14 +3520,28 @@ function App() {
                   ]),
             ]}
           />
-          <p>
-            {x.method === "Credit"
-              ? "Credit sale"
-              : x.paid === ""
-                ? "Full amount"
-                : (paise(x.paid) < payTotal ? "Due " : "Change ") +
-                  M(Math.abs(paise(x.paid) - payTotal))}
-          </p>
+          {(() => {
+            if (x.method === "Credit")
+              return <p>Credit sale · Full {M(payTotal)} due</p>;
+            const tendered = x.paid === "" ? payTotal : paise(x.paid);
+            const secondAmt = paise(x.second || 0);
+            const primaryAmt = Math.max(0, Math.min(tendered, payTotal) - secondAmt);
+            const diff = tendered - payTotal;
+            return (
+              <p className={diff < 0 ? "lowStock" : ""}>
+                {secondAmt > 0
+                  ? `${x.method} ${M(primaryAmt)} + ${x.secondary || "UPI"} ${M(secondAmt)} · `
+                  : x.paid === ""
+                    ? "Full amount · "
+                    : ""}
+                {x.paid === "" && !secondAmt
+                  ? M(payTotal)
+                  : diff < 0
+                    ? `Due ${M(Math.abs(diff))}`
+                    : `Change ${M(diff)}`}
+              </p>
+            );
+          })()}
           <div className="row">
             <button onClick={() => commit()}>Save · Ctrl Enter</button>
             <button className="primary" onClick={() => commit(true)}>
@@ -3071,17 +3564,21 @@ function App() {
           Picture={Picture}
           kindList={[
             "Sale",
+            "Sales order",
             "Quotation",
             "Proforma",
             "Delivery challan",
             "Purchase",
             "Purchase order",
+            "Goods receipt",
             "Sales return",
             "Purchase return",
             "Receipt",
             "Supplier payment",
             "Expense",
+            "Production",
             "Adjustment",
+            "Gift issue",
             "KOT",
           ]}
           changeKind={(kind) =>
@@ -3185,7 +3682,7 @@ function App() {
                     Convert to sale
                   </button>
                 )}
-              {types.includes(v.kind) && (
+              {types.includes(v.kind) && allowedKind(v.kind) && (
                 <button onClick={() => keys["Ctrl+d"][1]()}>Duplicate</button>
               )}
             </>
@@ -3198,7 +3695,7 @@ function App() {
           <div className="tabs">
             <button
               type="button"
-              className={!v.lan ? "primary" : ""}
+              className={!v.lan && !v.recover ? "primary" : ""}
               onClick={() =>
                 V({
                   company: companies.find((n) => n !== "Demo") || "Demo",
@@ -3215,9 +3712,69 @@ function App() {
             >
               <I.Network size={16} /> Join LAN
             </button>
+            {companies.some((n) => n !== "Demo") && (
+              <button
+                type="button"
+                className={v.recover ? "primary" : ""}
+                onClick={() =>
+                  V({
+                    recover: true,
+                    company: companies.find((n) => n !== "Demo") || "",
+                    recoveryCode: "",
+                    password: "",
+                    confirm: "",
+                  })
+                }
+              >
+                Forgot owner password
+              </button>
+            )}
           </div>
         )}
-        {popup === "Company" && v.lan ? (
+        {popup === "Unlock" ? (
+          <>
+            <p>
+              Session locked for <b>{username}</b>. LAN sharing continues in the
+              background.
+            </p>
+            <Form
+              v={v}
+              set={V}
+              fields={[["password", "Password", "password", required]]}
+            />
+          </>
+        ) : popup === "Company" && v.recover ? (
+          <>
+            <p>
+              Enter the one-time Owner recovery code saved when this company was
+              created.
+            </p>
+            <Form
+              v={v}
+              set={V}
+              fields={[
+                [
+                  "company",
+                  "Company",
+                  companies.filter((n) => n !== "Demo").map((n) => [n, n]),
+                ],
+                ["recoveryCode", "Recovery code", "text", required],
+                [
+                  "password",
+                  "New password",
+                  "password",
+                  { required: true, minLength: 6 },
+                ],
+                [
+                  "confirm",
+                  "Confirm new password",
+                  "password",
+                  { required: true, minLength: 6 },
+                ],
+              ]}
+            />
+          </>
+        ) : popup === "Company" && v.lan ? (
           <>
             <p>
               Get the code from Settings on the host. Use your Manager or
@@ -3234,60 +3791,84 @@ function App() {
             />
           </>
         ) : popup === "Company" ? (
-          <Form
-            v={v}
-            set={V}
-            fields={[
-              [
-                "company",
-                "Company",
+          <>
+            <Form
+              v={v}
+              set={(n) =>
+                V(n.company !== v.company ? { ...n, password: "", confirm: "" } : n)
+              }
+              fields={[
                 [
-                  ["Demo", "Demo · Orbit Electronics"],
-                  ...companies.filter((n) => n !== "Demo").map((n) => [n, n]),
-                  ["+", "Create new company"],
+                  "company",
+                  "Company",
+                  [
+                    ["Demo", "Demo · Orbit Electronics"],
+                    ...companies.filter((n) => n !== "Demo").map((n) => [n, n]),
+                    ["+", "Create new company"],
+                  ],
                 ],
-              ],
-              ...(v.company === "+"
-                ? [
-                    ["name", "Company name", "text", required],
-                    [
-                      "industry",
-                      "Business type",
+                ...(v.company === "+"
+                  ? [
+                      ["name", "Company name", "text", required],
                       [
-                        "Retail",
-                        "Restaurant",
-                        "Manufacturer",
-                        "Services",
-                        "Wholesale",
+                        "industry",
+                        "Business type",
+                        [
+                          "Retail",
+                          "Restaurant",
+                          "Manufacturer",
+                          "Services",
+                          "Wholesale",
+                        ],
                       ],
-                    ],
-                    ["state", "Home state"],
-                    [
-                      "tax",
-                      "Tax scheme",
-                      ["Regular", "Composition", "Non-GST"],
-                    ],
-                    ["gst", "GSTIN"],
-                    [
-                      "paper",
-                      "Default paper",
-                      [["", "Industry default"], ...papers.map((p) => [p, p])],
-                    ],
-                  ]
-                : []),
-              ...(v.company !== "Demo"
-                ? [
-                    ["user", "Username", "text", required],
-                    [
-                      "password",
-                      "Password",
-                      "password",
-                      { required: true, minLength: 6 },
-                    ],
-                  ]
-                : []),
-            ]}
-          />
+                      ["state", "Home state"],
+                      [
+                        "tax",
+                        "Tax scheme",
+                        ["Regular", "Composition", "Non-GST"],
+                      ],
+                      ["gst", "GSTIN"],
+                      [
+                        "paper",
+                        "Default paper",
+                        [["", "Industry default"], ...papers.map((p) => [p, p])],
+                      ],
+                    ]
+                  : []),
+                ...(v.company !== "Demo"
+                  ? [
+                      ["user", "Username", "text", required],
+                      [
+                        "password",
+                        "Password",
+                        v.showPw ? "text" : "password",
+                        { required: true, minLength: 6 },
+                      ],
+                      ...(v.company === "+"
+                        ? [
+                            [
+                              "confirm",
+                              "Confirm password",
+                              v.showPw ? "text" : "password",
+                              { required: true, minLength: 6 },
+                            ],
+                          ]
+                        : []),
+                    ]
+                  : []),
+              ]}
+            />
+            {v.company !== "Demo" && (
+              <label className="row" style={{ justifyContent: "flex-start", marginBottom: 8 }}>
+                <input
+                  type="checkbox"
+                  checked={!!v.showPw}
+                  onChange={(e) => V({ ...v, showPw: e.target.checked })}
+                />
+                Show password
+              </label>
+            )}
+          </>
         ) : popup === "Change password" ? (
           <Form
             v={v}
@@ -3327,7 +3908,12 @@ function App() {
             set={V}
             fields={[
               ["name", "Username", "text", required],
-              ["password", "Password", "password", required],
+              [
+                "password",
+                "Password",
+                "password",
+                { required: true, minLength: 6 },
+              ],
               ["role", "Role", ["Cashier", "Manager"]],
             ]}
           />
@@ -3342,6 +3928,8 @@ function App() {
                 ["phone", "Phone"],
                 ["gst", "GSTIN"],
                 ["address", "Address"],
+                ["city", "City"],
+                ["pin", "PIN code"],
                 ["limit", "Credit limit ₹", "number"],
               ]}
             />
@@ -3354,12 +3942,22 @@ function App() {
           </>
         ) : (
           <>
+            <datalist id="cat-list">
+              {categories.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+            <datalist id="wh-list">
+              {warehouses(db).map((w) => (
+                <option key={w.id || "main"} value={w.name} />
+              ))}
+            </datalist>
             <Form
               v={v}
               set={V}
               fields={[
                 ["name", "Name", "text", required],
-                ["category", "Category"],
+                ["category", "Category", "text", { list: "cat-list" }],
                 ["sku", "SKU"],
                 ["barcode", "Barcode"],
                 ["sell", "Selling price ₹", "number"],
@@ -3385,12 +3983,12 @@ function App() {
                       ["expiry", "Expiry", "date"],
                     ]
                   : []),
-                ["warehouse", "Warehouse"],
+                ["warehouse", "Warehouse", "text", { list: "wh-list" }],
                 ["fav", "Favourite", "checkbox"],
                 ["service", "Service", "checkbox"],
               ]}
             />
-            <Picture v={v} set={V} />
+            <Picture v={v} set={V} onError={flash} />
             {items.some((i) => i.id === v.id) && !v.service && (
               <>
                 <h3>Stock history</h3>
@@ -3401,10 +3999,13 @@ function App() {
                 <button
                   type="button"
                   onClick={() =>
-                    csv([
-                      ["Date", "Document", "Type", "Change", "Balance"],
-                      ...stockHistory(v, docs),
-                    ])
+                    csv(
+                      [
+                        ["Date", "Document", "Type", "Change", "Balance"],
+                        ...stockHistory(v, docs),
+                      ],
+                      "Stock-" + (v.sku || v.name),
+                    )
                   }
                 >
                   Export stock history
@@ -3439,6 +4040,7 @@ function App() {
                 />
                 <button
                   type="button"
+                  aria-label="Remove component"
                   onClick={() =>
                     V({ ...v, bom: v.bom.filter((_, k) => k !== j) })
                   }
@@ -3455,15 +4057,21 @@ function App() {
             </button>
           </>
         )}
-        <button id="submit" className="primary">
-          {popup === "Company"
-            ? v.lan
-              ? "Connect"
-              : v.company === "+"
-                ? "Create company"
-                : "Open company"
-            : "Save"}
-        </button>
+        <div className="modalFoot">
+          <button id="submit" className="primary">
+            {popup === "Unlock"
+              ? "Unlock"
+              : popup === "Company"
+                ? v.recover
+                  ? "Reset password"
+                  : v.lan
+                    ? "Connect"
+                    : v.company === "+"
+                      ? "Create company"
+                      : "Open company"
+                : "Save"}
+          </button>
+        </div>
       </form>
     );
   }
@@ -3471,7 +4079,8 @@ function App() {
     <div className={"app " + theme + (compact ? " compact" : "")}>
       {db && (
         <>
-          <aside>
+          <aside aria-label="Main navigation">
+            <nav style={{ display: "contents" }}>
             <div className="brand">
               <span>
                 <img width="36" height="36" src="mark.svg" alt="" />
@@ -3498,6 +4107,7 @@ function App() {
                   )}
                   <button
                     title={p}
+                    aria-current={page === p ? "page" : undefined}
                     className={page === p ? "active" : ""}
                     onClick={() => go(p)}
                   >
@@ -3510,7 +4120,7 @@ function App() {
             <button
               title="Switch or create company"
               className="company"
-              onClick={() => (desk ? login() : go("Settings"))}
+              onClick={() => (desk ? login() : modal("Desktop features"))}
             >
               <b>{s.name.slice(0, 2).toUpperCase()}</b>
               <span>
@@ -3521,41 +4131,67 @@ function App() {
               </span>
               <I.ChevronsUpDown />
             </button>
+            </nav>
           </aside>
           <div className="body">
             <header>
               {network && (
                 <button
-                  title="Switch company or disconnect"
-                  onClick={() => run(login)}
+                  title={offline ? "Reconnect to LAN host" : "Switch company or disconnect"}
+                  onClick={() => run(offline ? reconnectLan : login)}
                 >
                   <I.Network size={16} />
                   {offline ? "LAN unavailable · Reconnect" : network}
                 </button>
               )}
-              <button title="Sidebar" onClick={keys["Ctrl+b"][1]}>
+              <button
+                title="Sidebar"
+                aria-label="Toggle sidebar"
+                onClick={keys["Ctrl+b"][1]}
+              >
                 <I.PanelLeft />
               </button>
               <button className="search" onClick={keys["Ctrl+k"][1]}>
                 <I.Search />
                 Search anything…<kbd>Ctrl K</kbd>
               </button>
-              <span className="online">● Offline ready</span>
-              <button title="Keyboard shortcuts" onClick={keys.F1[1]}>
-                <I.Keyboard />
-              </button>
-              {page !== "Manufacturing" && !(page === "Accounts" && owner) && (
-                <button className="primary" onClick={create}>
-                  <I.Plus />
-                  {page === "Inventory"
-                    ? "New item"
-                    : page === "Parties"
-                      ? "New party"
-                      : page === "Restaurant"
-                        ? "New takeaway"
-                        : "New " + (map[page]?.[0] || "invoice").toLowerCase()}
+              {network !== "LAN staff" && (
+                <span className="online">● Offline ready</span>
+              )}
+              {desk && !demo && (
+                <button
+                  title="Lock screen"
+                  aria-label="Lock screen"
+                  onClick={() => {
+                    setLocked(true);
+                    modal("Unlock", {});
+                  }}
+                >
+                  <I.Lock />
                 </button>
               )}
+              <button
+                title="Keyboard shortcuts"
+                aria-label="Keyboard shortcuts"
+                onClick={keys.F1[1]}
+              >
+                <I.Keyboard />
+              </button>
+              {page !== "Manufacturing" &&
+                !(page === "Accounts" && owner) &&
+                !(role === "Cashier" && ["Inventory", "Parties"].includes(page)) &&
+                !["Banking", "Warehouses", "Migration", "GST"].includes(page) && (
+                  <button className="primary" onClick={create}>
+                    <I.Plus />
+                    {page === "Inventory"
+                      ? "New item"
+                      : page === "Parties"
+                        ? "New party"
+                        : page === "Restaurant"
+                          ? "New takeaway"
+                          : "New " + (map[page]?.[0] || "invoice").toLowerCase()}
+                  </button>
+                )}
             </header>
             <main key={page}>
               <div className="row title">
@@ -3607,6 +4243,7 @@ function App() {
                   Table={Table}
                   Form={Form}
                   csv={csv}
+                  flash={flash}
                   quick={() => start("Production")}
                   inventory={() => go("Inventory")}
                 />
@@ -3680,12 +4317,17 @@ function App() {
                   {search}
                   <Table
                     heads={["Name", "Type", "Phone", "Balance"]}
-                    rows={matchingParties.map((p) => [
-                      p.name,
-                      p.type,
-                      p.phone,
-                      M(partyBalances.get(p.id) || 0),
-                    ])}
+                    rows={matchingParties.map((p) => {
+                      const bal = partyBalances.get(p.id) || 0;
+                      return [
+                        p.name,
+                        p.type || "—",
+                        p.phone || "—",
+                        bal === 0
+                          ? M(0)
+                          : M(Math.abs(bal)) + (bal > 0 ? " Dr (Receivable)" : " Cr (Payable)"),
+                      ];
+                    })}
                     click={(i) => editParty(matchingParties[i])}
                   />
                 </article>
@@ -3703,24 +4345,44 @@ function App() {
         <dialog
           onCancel={(e) => {
             e.preventDefault();
-            if (db) B("");
+            if (db && popup !== "Unlock" && popup !== "Recovery code") B("");
           }}
         >
           <div className="row">
             <h3>
               {popup === "Print preview" && v.sample ? "Print settings" : popup}
             </h3>
-            {db && (
-              <button onClick={() => B("")}>
+            {db && popup !== "Unlock" && popup !== "Recovery code" && (
+              <button aria-label="Close dialog" title="Close" onClick={() => B("")}>
                 <I.X />
               </button>
             )}
           </div>
           {dialogBody()}
-          {msg && <output>{msg}</output>}
+          {msg && (
+            <output
+              role={msgErr ? "alert" : "status"}
+              className={"toast" + (msgErr ? " toastError" : "")}
+            >
+              <span>{msg}</span>
+              <button aria-label="Dismiss notification" onClick={() => H("")}>
+                ×
+              </button>
+            </output>
+          )}
         </dialog>
       )}
-      {msg && !popup && <output>{msg}</output>}
+      {msg && !popup && (
+        <output
+          role={msgErr ? "alert" : "status"}
+          className={"toast" + (msgErr ? " toastError" : "")}
+        >
+          <span>{msg}</span>
+          <button aria-label="Dismiss notification" onClick={() => H("")}>
+            ×
+          </button>
+        </output>
+      )}
     </div>
   );
 }
@@ -3743,7 +4405,7 @@ function BackupControls({ desk, flash }) {
       </p>
       {info && (
         <>
-          <div className="row">
+          <div className="tabs">
             <select
               aria-label="Backup interval"
               value={info.hours}
@@ -3762,6 +4424,21 @@ function BackupControls({ desk, flash }) {
               ))}
             </select>
             <button onClick={() => refresh()}>Refresh status</button>
+            <button
+              onClick={() =>
+                desk("backupNow")
+                  .then((data) => {
+                    S(data);
+                    flash("Backup snapshot created");
+                  })
+                  .catch(flash)
+              }
+            >
+              Back up now
+            </button>
+            <button onClick={() => desk("openFolder").catch(flash)}>
+              Open folder
+            </button>
             <button
               onClick={async () => {
                 V(null);
@@ -3797,16 +4474,20 @@ function BackupControls({ desk, flash }) {
 }
 
 function LanHost({ flash, setNetwork }) {
-  const [info, update] = state<any>({ ips: [] }),
+  const [info, update] = state<any>({ ips: [], clients: 0 }),
     [ip, choose] = state(""),
     [pending, setPending] = state(false);
   effect(() => {
-    desk("lanStatus")
-      .then((data) => {
-        update(data);
-        choose(data.ips[0] || "");
-      })
-      .catch(flash);
+    const load = () =>
+      desk("lanStatus")
+        .then((data) => {
+          update(data);
+          choose((cur) => cur || data.ips[0] || "");
+        })
+        .catch(flash);
+    load();
+    const id = setInterval(load, 5000);
+    return () => clearInterval(id);
   }, []);
   async function toggle() {
     setPending(true);
@@ -3814,7 +4495,7 @@ function LanHost({ flash, setNetwork }) {
       const code = info.code
         ? await desk("lanStop")
         : await desk("lanStart", ip);
-      update({ ...info, code });
+      update({ ...info, code, clients: code ? info.clients : 0 });
       setNetwork(code ? "LAN host" : "");
     } catch (e) {
       flash(e);
@@ -3830,6 +4511,7 @@ function LanHost({ flash, setNetwork }) {
       <p>
         Share this company with trusted staff on a private network. Keep this
         computer awake and signed in. Signing out disconnects staff.
+        {info.code ? ` · Connected staff: ${info.clients ?? 0}` : ""}
       </p>
       {info.code ? (
         <label>

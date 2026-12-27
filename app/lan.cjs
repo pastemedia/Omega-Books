@@ -116,7 +116,7 @@ async function host(ip, authenticate, execute) {
     for (const s of sockets) s.destroy();
   }
   server.on("error", stop);
-  return { code, stop };
+  return { code, stop, clients: () => sockets.size };
 }
 async function connect(code, name, password) {
   const [ip, key, token, ...extra] = String(code).trim().split("/");

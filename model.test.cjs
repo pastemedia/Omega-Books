@@ -676,3 +676,123 @@ test("Multi-line stock updates leave original inventory intact on success and fa
   );
   assert.equal(db.items[0].stock, 30);
 });
+
+test("money formats negatives cleanly", () => {
+  const { money } = require("./app/logic.cjs");
+  assert.equal(money(-50000), "-₹500");
+  assert.equal(money(-12345), "-₹123.45");
+});
+
+test("applyLayouts skips empty or reverted draft objects safely", () => {
+  const { applyLayouts } = require("./app/logic.cjs");
+  const settings = { paper: "A4" };
+  const sale = printOptions(settings, "Sale", "A5");
+  const saved = applyLayouts(
+    settings,
+    { Sale: {}, Quotation: { "80 mm": undefined } },
+    "Sale",
+    sale,
+  );
+  assert.equal(printOptions(saved, "Sale").paper, "A5");
+  assert.equal(saved.printProfiles.Quotation, undefined);
+});
+
+test("splitOrder splits duplicate-item batch lines using index keys", () => {
+  const { splitOrder } = require("./app/logic.cjs");
+  const b = structuredClone(db);
+  b.items[0].stock = 10;
+  const order = {
+    ...blank("Sale"),
+    id: "dup-order",
+    lines: [
+      { ...b.items[0], qty: 2, batch: "B1" },
+      { ...b.items[0], qty: 3, batch: "B2" },
+    ],
+  };
+  const { bill, remaining } = splitOrder(b, order, { "0": 1, "1": 2 });
+  assert.equal(bill.lines.length, 2);
+  assert.equal(bill.lines[0].qty, 1);
+  assert.equal(bill.lines[0].batch, "B1");
+  assert.equal(bill.lines[1].qty, 2);
+  assert.equal(bill.lines[1].batch, "B2");
+  assert.equal(remaining.lines[0].qty, 1);
+  assert.equal(remaining.lines[1].qty, 1);
+});
+
+test("distribute replaces edited price rule and renames warehouse", () => {
+  const { distribute } = require("./app/logic.cjs");
+  let b = distribute(structuredClone(db), { type: "site", name: "Depot A" });
+  assert.equal(b.distribution.sites[0].name, "Depot A");
+  b = distribute(b, {
+    type: "renameWarehouse",
+    id: b.distribution.sites[0].id,
+    name: "Depot North",
+  });
+  assert.equal(b.distribution.sites[0].name, "Depot North");
+  const first = {
+    item: b.items[0].id,
+    party: "",
+    min: 5,
+    price: 18000,
+  };
+  b = distribute(b, { type: "rate", ...first });
+  assert.equal(b.distribution.rules.length, 1);
+  b = distribute(b, {
+    type: "rate",
+    item: first.item,
+    party: "",
+    min: 10,
+    price: 16000,
+    replace: first,
+  });
+  assert.equal(b.distribution.rules.length, 1);
+  assert.equal(b.distribution.rules[0].min, 10);
+  assert.equal(b.distribution.rules[0].price, 16000);
+});
+
+test("buyingAction bill override stores receiptNet and posts variance to Inventory variance", () => {
+  const { buyingAction, voucher } = require("./app/logic.cjs");
+  let b = structuredClone(db);
+  b.parties = [{ id: "sup1", name: "Supplier One", type: "Supplier", gst: "" }];
+  b.settings.tax = "Regular";
+  const po = post(b, {
+    ...blank("Purchase order"),
+    party: "sup1",
+    date: "2026-04-01",
+    lines: [{ ...b.items[0], price: 10000, rate: 18, qty: 2 }],
+  });
+  const poDoc = po.docs[0];
+  let state = buyingAction(po, { type: "approve", id: poDoc.id }, "Owner", "Owner");
+  state = buyingAction(
+    state,
+    { type: "receive", id: poDoc.id, date: "2026-04-02", rows: { 0: { qty: 2 } } },
+    "Owner",
+    "Owner",
+  );
+  const grn = state.docs[0];
+  assert.equal(grn.kind, "Goods receipt");
+  state = buyingAction(
+    state,
+    {
+      type: "bill",
+      id: grn.id,
+      date: "2026-04-03",
+      ref: "BILL-VAR-1",
+      prices: [12000],
+    },
+    "Owner",
+    "Owner",
+  );
+  const bill = state.docs[0];
+  assert.equal(bill.kind, "Purchase");
+  assert.equal(bill.receiptNet, grn.net);
+  assert.equal(bill.net, 24000);
+  const lines = voucher(bill);
+  assert.ok(lines.some((l) => l.account === "Inventory variance" && l.amount === 4000));
+  assert.ok(lines.some((l) => l.account === "Goods received not invoiced" && l.amount === 20000));
+  assert.equal(
+    lines.reduce((s, l) => s + l.amount, 0),
+    0,
+  );
+});
+

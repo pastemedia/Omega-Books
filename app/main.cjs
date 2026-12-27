@@ -46,7 +46,7 @@ else
       store = require("./store.cjs")(db, dir);
 
       db.exec(
-        "CREATE TABLE IF NOT EXISTS users(company TEXT,name TEXT,salt TEXT,hash TEXT,role TEXT,PRIMARY KEY(company,name));CREATE TABLE IF NOT EXISTS log(company TEXT,at TEXT,user TEXT,action TEXT);CREATE INDEX IF NOT EXISTS company_log ON log(company)",
+        "CREATE TABLE IF NOT EXISTS users(company TEXT,name TEXT,salt TEXT,hash TEXT,role TEXT,PRIMARY KEY(company,name));CREATE TABLE IF NOT EXISTS log(company TEXT,at TEXT,user TEXT,action TEXT);CREATE INDEX IF NOT EXISTS company_log ON log(company);CREATE TABLE IF NOT EXISTS recovery(company TEXT PRIMARY KEY,salt TEXT,hash TEXT)",
       );
       if (
         !db
@@ -475,11 +475,21 @@ else
                   (byId.get(i.id)?.stock !== i.stock ||
                     byId.get(i.id)?.service !== i.service)),
             ) ||
-            a.items.some(
-              (i) =>
-                (i.locations || i.tracking || i.lots) &&
-                !old.items.some((o) => o.id === i.id),
-            )
+            a.items.some((i) => {
+              if (old.items.some((o) => o.id === i.id)) return false;
+              if (i.tracking || i.lots) return true;
+              if (!i.locations) return false;
+              const validSites = new Set(
+                (old.distribution?.sites || []).map((s) => s.id),
+              );
+              let sumLoc = 0;
+              for (const [siteId, qty] of Object.entries(i.locations)) {
+                if (!validSites.has(siteId) || !Number.isFinite(qty) || qty < 0)
+                  return true;
+                sumLoc += qty;
+              }
+              return sumLoc > i.stock;
+            })
           )
             throw Error("Use stock movements to change warehouse balances");
         }
@@ -570,8 +580,10 @@ else
     }
     const account = (name) =>
       db
-        .prepare("select * from users where company=? and name=?")
-        .get(id, name);
+        .prepare(
+          "select * from users where company=? and name=? COLLATE NOCASE",
+        )
+        .get(id, String(name || "").trim());
     function authenticate(name, password) {
       const r = account(name);
       if (
@@ -580,8 +592,8 @@ else
         !validPassword(r, password)
       )
         throw Error("Check staff username and password");
-      log("LAN sign-in", name);
-      return { user: name, role: r.role, hash: r.hash };
+      log("LAN sign-in", r.name);
+      return { user: r.name, role: r.role, hash: r.hash };
     }
     function execute(session, m, a, b, c) {
       const r = account(session.user);
@@ -594,7 +606,8 @@ else
         throw Object.assign(Error("Access changed. Sign in again."), {
           code: "REVOKED",
         });
-      if (nicBusy) throw Error("Host is processing NIC. Please wait.");
+      if (nicBusy && m !== "sync")
+        throw Error("Host is processing NIC. Please wait.");
       if (m === "initial") return { data: get(), role: r.role, user: r.name };
       if (m === "sync") return sync(a, b);
       if (
@@ -614,9 +627,20 @@ else
     }
     w.on("closed", disconnect);
     w.webContents.on("did-start-loading", disconnect);
+    const localFailures = [];
+    function generateRecovery(company) {
+      const raw = crypto.randomBytes(12).toString("hex").toUpperCase();
+      const formatted = raw.match(/.{1,4}/g).join("-");
+      const salt = crypto.randomUUID();
+      db.prepare(
+        "insert into recovery(company,salt,hash) values(?,?,?) on conflict(company) do update set salt=excluded.salt,hash=excluded.hash",
+      ).run(company, salt, crypto.scryptSync(raw, salt, 64).toString("hex"));
+      return formatted;
+    }
     ipcMain.handle("desk", async (e, m, a, b, c, d) => {
       if (e.senderFrame !== w.webContents.mainFrame) throw Error("Denied");
-      if (nicBusy) throw Error("NIC request in progress. Please wait.");
+      if (nicBusy && m !== "nicStatus")
+        throw Error("NIC request in progress. Please wait.");
       if (starting) throw Error("Connecting. Please wait.");
       if (["list", "open", "lanJoin"].includes(m)) disconnect();
       if (m === "lanJoin") {
@@ -635,14 +659,82 @@ else
       }
       if (client && !["display", "printers", "print", "pdf"].includes(m))
         return client.call(m, a, b, c);
+      if (m === "recover") {
+        const company = String(a || "").trim();
+        const code = String(b || "")
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-Z0-9]/g, "");
+        const newPw = String(c || "");
+        if (!company || company === "Demo" || !code || newPw.length < 6)
+          throw Error(
+            "Enter company, recovery code, and at least six password characters",
+          );
+        const now = Date.now();
+        while (localFailures.length && now - localFailures[0] > 60000)
+          localFailures.shift();
+        if (localFailures.length >= 5)
+          throw Error("Too many attempts. Wait one minute.");
+        const rec = db
+          .prepare("select * from recovery where company=?")
+          .get(company);
+        const ok =
+          rec &&
+          crypto.timingSafeEqual(
+            crypto.scryptSync(code, rec.salt, 64),
+            Buffer.from(rec.hash, "hex"),
+          );
+        if (!ok) {
+          localFailures.push(now);
+          throw Error("Invalid recovery code");
+        }
+        const ownerRow = db
+          .prepare("select name from users where company=? and role='Owner'")
+          .get(company);
+        if (!ownerRow) throw Error("Owner account not found");
+        localFailures.length = 0;
+        const prevId = id;
+        id = company;
+        let nextCode;
+        try {
+          transaction(() => {
+            password(ownerRow.name, newPw);
+            nextCode = generateRecovery(company);
+            log("Owner password reset via recovery code", ownerRow.name);
+          });
+        } finally {
+          id = prevId;
+        }
+        return { user: ownerRow.name, recoveryCode: nextCode };
+      }
+      if (m === "unlock") {
+        if (!role || !id || id === "Demo") return true;
+        const r = db
+          .prepare(
+            "select * from users where company=? and name=? COLLATE NOCASE",
+          )
+          .get(id, user);
+        const now = Date.now();
+        while (localFailures.length && now - localFailures[0] > 60000)
+          localFailures.shift();
+        if (localFailures.length >= 5)
+          throw Error("Too many attempts. Wait one minute.");
+        if (!validPassword(r, a)) {
+          localFailures.push(now);
+          log("Failed unlock attempt", user);
+          throw Error("Incorrect password");
+        }
+        localFailures.length = 0;
+        return true;
+      }
       if (m.startsWith("nic")) {
         if (role !== "Owner" || id === "Demo")
           throw Error("NIC requires a signed-in business owner");
-        nicBusy = true;
+        if (m === "nicGenerate") nicBusy = true;
         try {
           return await nic(id, user, get(), m, a);
         } finally {
-          nicBusy = false;
+          if (m === "nicGenerate") nicBusy = false;
         }
       }
       if (m === "list" || m === "open") endDisplay();
@@ -656,27 +748,50 @@ else
       if (m === "open") {
         role = null;
         id = a;
-        user = b;
+        user = String(b || "").trim();
         if (!id.trim() || id === "+" || (d && !get() && id.trim() !== id))
           throw Error("Company required");
+        let recoveryCode;
         if (!get() && d) {
           transaction(() => {
             store.write(id, null, d);
-            if (id !== "Demo") add(b, c, "Owner");
+            if (id !== "Demo") {
+              add(user, c, "Owner");
+              recoveryCode = generateRecovery(id);
+            }
             log("Created");
           });
         }
         if (id === "Demo" && get()) role = "Owner";
         else {
+          const now = Date.now();
+          while (localFailures.length && now - localFailures[0] > 60000)
+            localFailures.shift();
+          if (localFailures.length >= 5)
+            throw Error("Too many attempts. Wait one minute.");
           const r = db
-            .prepare("select * from users where company=? and name=?")
-            .get(id, b);
-          if (!validPassword(r, c))
+            .prepare(
+              "select * from users where company=? and name=? COLLATE NOCASE",
+            )
+            .get(id, user);
+          if (!validPassword(r, c)) {
+            localFailures.push(now);
+            try {
+              if (get()) log("Failed sign-in attempt", user || "unknown");
+            } catch {}
             throw Error("Check your username and password");
+          }
+          localFailures.length = 0;
+          user = r.name;
           role = r.role;
           log("Signed in");
         }
-        return { data: get(), role, user };
+        return {
+          data: get(),
+          role,
+          user,
+          ...(recoveryCode ? { recoveryCode } : {}),
+        };
       }
       if (!role && !client) throw Error("Sign in");
       if (m === "display") {
@@ -692,7 +807,7 @@ else
           const win = new BrowserWindow({
             width: 840,
             height: 640,
-            ...(other ? other.workArea : {}),
+            ...(other ? { ...other.workArea, frame: false } : {}),
             autoHideMenuBar: true,
             show: false,
             webPreferences: {
@@ -705,10 +820,16 @@ else
           win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
           win.webContents.on("will-navigate", (e) => e.preventDefault());
           win.on("closed", () => {
-            if (screenWindow === win) screenWindow = null;
+            if (screenWindow === win) {
+              screenWindow = null;
+              if (!w.isDestroyed()) w.webContents.send("displayClosed");
+            }
           });
           await win.loadFile(path.join(__dirname, "customer.html"));
-          if (screenWindow === win) win.showInactive();
+          if (screenWindow === win) {
+            if (other) win.maximize();
+            win.showInactive();
+          }
         }
         if (screenWindow) screenWindow.webContents.send("bill", b);
         return !!screenWindow;
@@ -716,7 +837,11 @@ else
       if (actions.has(m)) return perform(user, role, m, a, b, c);
       if (m === "sync") return sync(a, b);
       if (m === "lanStatus" && role === "Owner" && id !== "Demo")
-        return { ips: lan.interfaces(), code: hosting?.code };
+        return {
+          ips: lan.interfaces(),
+          code: hosting?.code,
+          clients: hosting ? hosting.clients() : 0,
+        };
       if (m === "lanStart" && role === "Owner" && id !== "Demo") {
         if (hosting || starting) throw Error("LAN already active");
         starting = true;
@@ -886,6 +1011,27 @@ else
           ...db.prepare("select * from schedules where company=?").get(id),
         };
       }
+      if (m === "backupNow") {
+        const dest = folder(id);
+        fs.mkdirSync(dest, { recursive: true });
+        const now = Date.now();
+        exportCompany(path.join(dest, "snapshot-" + now + ".json"), id, get());
+        db.prepare(
+          "insert into schedules values(?,0,?,'') on conflict(company) do update set last=excluded.last,error=''",
+        ).run(id, now);
+        log("Manual scheduled backup created");
+        return {
+          folder: dest,
+          hours: 0,
+          ...db.prepare("select * from schedules where company=?").get(id),
+        };
+      }
+      if (m === "openFolder") {
+        const dest = folder(id);
+        fs.mkdirSync(dest, { recursive: true });
+        await require("electron").shell.openPath(dest);
+        return dest;
+      }
       if (m === "backup") {
         let file = dialog.showSaveDialogSync(w, {
           defaultPath: id + "-" + Date.now() + ".json",
@@ -914,6 +1060,11 @@ else
             documents: x.docs.length,
           };
         delete x.backupDigest;
+        const pendingNic = db
+          .prepare(
+            "select count(*) as n from nic_requests where company=? and result is null",
+          )
+          .get(id)?.n || 0;
         if (
           dialog.showMessageBoxSync(w, {
             type: "warning",
@@ -929,20 +1080,28 @@ else
               x.parties.length +
               " parties" +
               (x.backupTime ? "\n" + x.backupTime : "") +
-              "\nA safety copy will be saved first.",
+              (pendingNic
+                ? "\nWarning: " +
+                  pendingNic +
+                  " unresolved NIC request(s) exist locally. Reconcile on NIC portal before restoring."
+                : "") +
+              "\nA restorable JSON safety copy will be saved first.",
           }) !== 1
         )
           return;
         delete x.backupCompany;
         delete x.backupTime;
-        backup(path.join(dir, "before-" + Date.now() + ".sqlite"));
+        const stamp = Date.now();
+        const safetyFile = path.join(dir, "before-restore-" + stamp + ".json");
+        exportCompany(safetyFile, id, get());
+        backup(path.join(dir, "before-" + stamp + ".sqlite"));
         const old = get();
         x.rev = old.rev + 1;
         transaction(() => {
           store.write(id, old, x, true);
-          log("Restored");
+          log("Restored · safety copy " + path.basename(safetyFile));
         });
-        return x;
+        return { data: x, safetyFile };
       }
       throw Error("Unavailable in Demo");
     });

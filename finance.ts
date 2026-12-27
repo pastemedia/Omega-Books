@@ -89,56 +89,154 @@ export function financeAction(db, op, user, now = Date.now()) {
       throw Error("Enter a unique account name and group");
     f.accounts = [...f.accounts, { name, group: op.group }];
     audit = "New account · " + name;
-  } else if (op.type === "portal") {
-    const doc = db.docs.find((d) => d.kind === "Sale" && d.id === op.id);
-    const irn = op.irn?.trim() || "",
-      eway = op.eway?.trim() || "";
+  } else if (op.type === "renameAccount") {
+    const from = op.from?.trim(),
+      name = op.name?.trim();
+    const target = f.accounts.find((a) => a.name === from);
+    if (!target) throw Error("Only custom accounts can be renamed");
     if (
-      !doc ||
-      (!irn && !eway) ||
-      (irn && (!doc.person?.gst || !/^[a-f0-9]{64}$/i.test(irn))) ||
-      (eway && !/^\d{12}$/.test(eway))
-    )
-      throw Error(
-        "Check registered buyer, 64-character IRN or 12-digit e-way number",
-      );
-    const old = f.portal?.[op.id];
-    if (
-      old?.nic &&
-      ((old.irn && irn && old.irn !== irn) ||
-        (old.eway && eway && old.eway !== eway))
-    )
-      throw Error("Cannot replace NIC references");
-    if (
-      Object.entries(f.portal || {}).some(
-        ([id, r]: any) =>
-          id !== op.id &&
-          ((irn && r.irn?.toLowerCase() === irn.toLowerCase()) ||
-            (eway && r.eway === eway)),
+      !name ||
+      [...accounts.keys()].some(
+        (n) => n !== from && n.toLowerCase() === name.toLowerCase(),
       )
     )
-      throw Error("Reference already linked");
-    f.portal = {
-      ...f.portal,
-      [op.id]: {
-        ...old,
-        irn: irn || old?.irn || "",
-        eway: eway || old?.eway || "",
-        user,
-        now,
-      },
+      throw Error("Enter a unique account name");
+    if (
+      f.entries.some((e) => e.lines.some((l) => l.account === from)) ||
+      (f.banking?.rows || []).some((r) => r.account === from) ||
+      (f.banking?.cheques || []).some((c) => c.account === from) ||
+      db.docs.some((d) => d.bankAccount === from)
+    )
+      throw Error("Cannot rename an account that already has postings");
+    f.accounts = f.accounts.map((a) => (a.name === from ? { ...a, name } : a));
+    audit = "Renamed account · " + from + " → " + name;
+  } else if (op.type === "deleteAccount") {
+    const name = op.name?.trim();
+    const target = f.accounts.find((a) => a.name === name);
+    if (!target) throw Error("Only custom accounts can be deleted");
+    if (
+      f.entries.some((e) => e.lines.some((l) => l.account === name)) ||
+      (f.banking?.rows || []).some((r) => r.account === name) ||
+      (f.banking?.cheques || []).some((c) => c.account === name) ||
+      db.docs.some((d) => d.bankAccount === name)
+    )
+      throw Error("Cannot delete an account that already has postings");
+    f.accounts = f.accounts.filter((a) => a.name !== name);
+    audit = "Deleted account · " + name;
+  } else if (op.type === "portal") {
+    const doc = db.docs.find((d) => d.kind === "Sale" && d.id === op.id);
+    if (!doc) throw Error("Select a sales invoice");
+    const old = f.portal?.[op.id];
+    if (op.clear) {
+      if (!old) throw Error("No reference recorded");
+      if (old.nic) throw Error("Cannot clear NIC-issued references");
+      const nextPortal = { ...f.portal };
+      delete nextPortal[op.id];
+      f.portal = nextPortal;
+      audit =
+        "Cleared external GST reference · " + doc.no + " · " + JSON.stringify(old);
+    } else {
+      const irn = op.irn?.trim() || "",
+        eway = op.eway?.trim() || "";
+      if (
+        (!irn && !eway) ||
+        (irn && (!doc.person?.gst || !/^[a-f0-9]{64}$/i.test(irn))) ||
+        (eway && !/^\d{12}$/.test(eway))
+      )
+        throw Error(
+          "Check registered buyer, 64-character IRN or 12-digit e-way number",
+        );
+      if (
+        old?.nic &&
+        ((old.irn && irn && old.irn !== irn) ||
+          (old.eway && eway && old.eway !== eway))
+      )
+        throw Error("Cannot replace NIC references");
+      if (
+        Object.entries(f.portal || {}).some(
+          ([id, r]: any) =>
+            id !== op.id &&
+            ((irn && r.irn?.toLowerCase() === irn.toLowerCase()) ||
+              (eway && r.eway === eway)),
+        )
+      )
+        throw Error("Reference already linked");
+      f.portal = {
+        ...f.portal,
+        [op.id]: {
+          ...old,
+          irn: irn || old?.irn || "",
+          eway: eway || old?.eway || "",
+          user,
+          now,
+        },
+      };
+      audit =
+        "External GST reference · " +
+        doc.no +
+        " · " +
+        JSON.stringify(old || {}) +
+        " → " +
+        JSON.stringify(f.portal[op.id]);
+    }
+  } else if (op.type === "gstClassify") {
+    const doc = db.docs.find(
+      (d) => d.id === op.id && ["Sale", "Sales return"].includes(d.kind),
+    );
+    if (!doc) throw Error("Select an outward invoice or credit note");
+    const kind = String(op.kind || "");
+    if (
+      kind &&
+      !["nil_amt", "expt_amt", "ngsup_amt", "operator"].includes(kind)
+    )
+      throw Error("Check supply classification");
+    const etin = String(op.etin || "").trim().toUpperCase();
+    const nextClass = { ...(f.gstClassifications || {}) };
+    if (!kind) delete nextClass[doc.id];
+    else {
+      if (kind === "operator" && !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/.test(etin))
+        throw Error("Enter a valid 15-character operator GSTIN");
+      nextClass[doc.id] = { kind, ...(kind === "operator" ? { etin } : {}), user, now };
+    }
+    f.gstClassifications = nextClass;
+    audit = "GST classification · " + doc.no + " · " + (kind || "Taxable");
+  } else if (op.type === "gstFix") {
+    const doc = db.docs.find(
+      (d) => d.id === op.id && ["Sale", "Sales return"].includes(d.kind),
+    );
+    if (!doc) throw Error("Select an outward invoice or credit note");
+    const fixGst =
+      op.gst !== undefined ? String(op.gst || "").trim().toUpperCase() : undefined;
+    if (fixGst && !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/.test(fixGst))
+      throw Error("Check GSTIN format");
+    const lines = Array.isArray(op.lineFixes)
+      ? op.lineFixes.map((lf) => ({
+          index: Number(lf.index),
+          ...(lf.hsn !== undefined ? { hsn: String(lf.hsn || "").trim() } : {}),
+          ...(lf.unit !== undefined ? { unit: String(lf.unit || "").trim() } : {}),
+        }))
+      : [];
+    const nextFixes = { ...(f.gstFixes || {}) };
+    const existing = nextFixes[doc.id] || {};
+    nextFixes[doc.id] = {
+      ...existing,
+      ...(fixGst !== undefined ? { gst: fixGst } : {}),
+      ...(lines.length ? { lineFixes: lines } : {}),
+      user,
+      now,
     };
-    audit =
-      "External GST reference · " +
-      doc.no +
-      " · " +
-      JSON.stringify(old || {}) +
-      " → " +
-      JSON.stringify(f.portal[op.id]);
+    f.gstFixes = nextFixes;
+    audit = "GST metadata override · " + doc.no;
   } else if (op.type === "lock") {
     if (op.date && !validDay(op.date)) throw Error("Invalid closing date");
+    const reopening = f.lock && (!op.date || op.date < f.lock);
+    if (reopening && op.reason !== undefined && !String(op.reason).trim())
+      throw Error("Enter a reason for reopening or moving the closing date back");
+    const reason = String(op.reason || "").trim();
     f.lock = op.date || "";
-    audit = f.lock ? "Closed through " + f.lock : "Reopened books";
+    audit =
+      (f.lock ? "Closed through " + f.lock : "Reopened books") +
+      (reason ? " · " + reason : "");
   } else if (op.type === "review") {
     const doc = db.docs.find(
       (d) => d.id === op.id && ["Purchase", "Purchase return"].includes(d.kind),
@@ -350,7 +448,9 @@ export function voucher(d) {
       put("Cost of goods sold", sign * cost);
       put("Inventory", -sign * cost);
     } else if (d.receiptId) {
-      put("Goods received not invoiced", d.net);
+      const grnNet = d.receiptNet ?? d.net;
+      put("Goods received not invoiced", grnNet);
+      put("Inventory variance", d.net - grnNet);
     } else {
       const services = total(d.lines, (l) => (l.service ? l.net : 0));
       put("Inventory", sign * (d.net - services));

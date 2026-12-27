@@ -46,22 +46,23 @@ export function Banking({ db, apply, Form, Table, csv, flash }) {
     entry = entries.find((e) => e.id === v.entry);
   const cheques = (b.cheques || []).filter((c) => c.account === account),
     selected = cheques.find((c) => c.id === v.id);
-  function reset() {
-    V({});
+  function reset(keepBalance = false) {
+    V(keepBalance && v.balance ? { balance: v.balance } : {});
     F(null);
   }
   async function save(action, fields = {}) {
     try {
+      const needsAmount = ["match", "transfer", "cheque"].includes(action);
       if (
         await apply({
           ...initial,
           account,
           action,
-          amount: parseAmount(initial.amount),
+          ...(needsAmount ? { amount: parseAmount(initial.amount) } : {}),
           ...fields,
         })
       )
-        reset();
+        reset(["match", "undo"].includes(action));
     } catch (e) {
       flash(e);
     }
@@ -99,11 +100,33 @@ export function Banking({ db, apply, Form, Table, csv, flash }) {
       amount: r && e ? Math.min(Math.abs(r.left), Math.abs(e.left)) / 100 : "",
     });
   }
+  const [stmtQ, setStmtQ] = useState(""),
+    [bookQ, setBookQ] = useState("");
+  const dateDiff = (a, b) =>
+    a && b ? Math.abs(Date.parse(a) - Date.parse(b)) : 0;
+  const shownRows = rows.filter((r) =>
+    !stmtQ.trim() ||
+    [r.date, r.ref, r.detail, String(r.left / 100)]
+      .join(" ")
+      .toLowerCase()
+      .includes(stmtQ.toLowerCase()),
+  );
   const candidates = entries
     .filter((e) => !row || Math.sign(e.left) === Math.sign(row.left))
-    .sort(
-      (a, b) => Number(b.left === row?.left) - Number(a.left === row?.left),
-    );
+    .filter(
+      (e) =>
+        !bookQ.trim() ||
+        [e.date, e.no, e.detail, String(e.left / 100)]
+          .join(" ")
+          .toLowerCase()
+          .includes(bookQ.toLowerCase()),
+    )
+    .sort((a, b) => {
+      const exactDiff =
+        Number(b.left === row?.left) - Number(a.left === row?.left);
+      if (exactDiff !== 0) return exactDiff;
+      return dateDiff(a.date, row?.date) - dateDiff(b.date, row?.date);
+    });
   const fresh = file?.rows.filter((r) => !r.duplicate).length;
   const scoped = ["Reconcile", "Import CSV", "Cheques"].includes(tab);
   return (
@@ -189,12 +212,13 @@ export function Banking({ db, apply, Form, Table, csv, flash }) {
           {banks.map((n) => (
             <button
               key={n}
+              style={{ marginRight: 8, marginTop: 8 }}
               onClick={() => {
                 A(n);
                 T("Reconcile");
               }}
             >
-              {n}
+              {n} · {M(bankReport(db, n).closing)}
             </button>
           ))}
         </article>
@@ -213,27 +237,30 @@ export function Banking({ db, apply, Form, Table, csv, flash }) {
               <strong>Difference {difference}</strong>
               <button
                 onClick={() =>
-                  csv([
-                    ["Account", account, "Through", range.to || "All dates"],
+                  csv(
                     [
-                      "Books",
-                      closing / 100,
-                      "Expected",
-                      adjusted / 100,
-                      "Statement",
-                      v.balance,
+                      ["Account", account, "Through", range.to || "All dates"],
+                      [
+                        "Books",
+                        closing / 100,
+                        "Expected",
+                        adjusted / 100,
+                        "Statement",
+                        v.balance,
+                      ],
+                      ["Source", "Date", "Reference", "Amount", "Open"],
+                      ...[...statement, ...ledger].map((r) => [
+                        r.no ? "Books" : "Statement",
+                        r.date,
+                        r.no || r.ref || r.detail,
+                        r.amount / 100,
+                        r.left / 100,
+                      ]),
+                      ["Matched reference", "Document", "Amount"],
+                      ...matches.map((m) => [m.ref, m.no, m.amount / 100]),
                     ],
-                    ["Source", "Date", "Reference", "Amount", "Open"],
-                    ...[...statement, ...ledger].map((r) => [
-                      r.no ? "Books" : "Statement",
-                      r.date,
-                      r.no || r.ref || r.detail,
-                      r.amount / 100,
-                      r.left / 100,
-                    ]),
-                    ["Matched reference", "Document", "Amount"],
-                    ...matches.map((m) => [m.ref, m.no, m.amount / 100]),
-                  ])
+                    "Bank-Reconcile-" + account,
+                  )
                 }
               >
                 <Download />
@@ -241,23 +268,32 @@ export function Banking({ db, apply, Form, Table, csv, flash }) {
               </button>
             </div>
             <p>
-              Select a bank row, then a book entry. Exact remaining amounts
-              appear first. Review all open items even when the difference is
-              zero.
+              Select a bank row, then a book entry. Exact remaining amounts and
+              nearest dates appear first. Review all open items even when the
+              difference is zero.
             </p>
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(2,minmax(0,1fr))",
+                gridTemplateColumns: "repeat(auto-fit,minmax(320px,1fr))",
                 gap: 18,
               }}
             >
               {[
-                [rows, "Statement"],
-                [candidates, "Books"],
-              ].map(([list, title]: any, i) => (
-                <div key={title} style={{ maxHeight: 310, overflow: "auto" }}>
-                  <h3>{title}</h3>
+                [shownRows, "Statement", stmtQ, setStmtQ],
+                [candidates, "Books", bookQ, setBookQ],
+              ].map(([list, title, queryVal, setQuery]: any, i) => (
+                <div key={title} style={{ maxHeight: 340, overflow: "auto" }}>
+                  <div className="row" style={{ marginBottom: 6 }}>
+                    <h3>{title}</h3>
+                    <input
+                      aria-label={"Search " + title}
+                      placeholder={"Search " + title.toLowerCase()}
+                      value={queryVal}
+                      onChange={(e) => setQuery(e.target.value)}
+                      style={{ maxWidth: 180, padding: "5px 9px" }}
+                    />
+                  </div>
                   <Table
                     heads={["Date", "Reference", "Open"]}
                     rows={list.map((l) => [
@@ -292,7 +328,12 @@ export function Banking({ db, apply, Form, Table, csv, flash }) {
                 m.no,
                 M(m.amount),
                 m.user,
-                <button onClick={() => save("undo", { id: m.id })}>
+                <button
+                  onClick={() => {
+                    if (confirm("Undo match between " + m.ref + " and " + m.no + "?"))
+                      save("undo", { id: m.id });
+                  }}
+                >
                   Undo
                 </button>,
               ])}
@@ -387,7 +428,7 @@ export function Banking({ db, apply, Form, Table, csv, flash }) {
           <article>
             <h3>Import history</h3>
             <Table
-              heads={["Imported", "Source", "Rows", "By"]}
+              heads={["Imported", "Source", "Rows", "By", ""]}
               rows={(b.imports || [])
                 .filter((r) => r.account === account)
                 .map((r) => [
@@ -395,6 +436,18 @@ export function Banking({ db, apply, Form, Table, csv, flash }) {
                   r.name,
                   r.count,
                   r.user,
+                  <button
+                    onClick={() => {
+                      if (
+                        confirm(
+                          `Remove import '${r.name}' (${r.count} rows)? Only works if no rows are matched.`,
+                        )
+                      )
+                        save("removeImport", { batch: r.batch });
+                    }}
+                  >
+                    Undo import
+                  </button>,
                 ])}
             />
           </article>
@@ -414,27 +467,37 @@ export function Banking({ db, apply, Form, Table, csv, flash }) {
               amount,
               ["note", "Reference"],
             ])}
-            <button className="primary" onClick={() => save("transfer")}>
+            <button
+              className="primary"
+              disabled={initial.from === initial.to}
+              onClick={() => save("transfer")}
+            >
               <ArrowLeftRight />
               Record transfer
             </button>
           </article>
           <article>
             <Table
-              heads={["Date", "Journal", "From", "To", "Amount", "Reference"]}
+              heads={["Date", "Journal", "From", "To", "Amount", "Reference", "Status"]}
               rows={(db.finance?.entries || [])
                 .filter(
                   (j) =>
                     j.note?.startsWith("Transfer · ") && j.lines.length === 2,
                 )
-                .map((j) => [
-                  j.date,
-                  j.no,
-                  j.lines.find((l) => l.amount < 0).account,
-                  j.lines.find((l) => l.amount > 0).account,
-                  M(Math.abs(j.lines[0].amount)),
-                  j.note,
-                ])}
+                .map((j) => {
+                  const reversed = (db.finance?.entries || []).some(
+                    (e) => e.reverses === j.no,
+                  );
+                  return [
+                    j.date,
+                    j.no,
+                    j.lines.find((l) => l.amount < 0).account,
+                    j.lines.find((l) => l.amount > 0).account,
+                    M(Math.abs(j.lines[0].amount)),
+                    j.note,
+                    reversed ? "Reversed" : "Active",
+                  ];
+                })}
             />
           </article>
         </>
@@ -462,10 +525,20 @@ export function Banking({ db, apply, Form, Table, csv, flash }) {
                       ]
                     : ["note", "Reason"],
                 ])}
-                <button className="primary" onClick={() => save("resolve")}>
+                <button
+                  className="primary"
+                  onClick={() => {
+                    if (
+                      confirm(
+                        `Mark cheque ${selected.number} (${M(selected.amount)}) as ${initial.status}?`,
+                      )
+                    )
+                      save("resolve");
+                  }}
+                >
                   Confirm outcome
                 </button>
-                <button onClick={reset}>Back</button>
+                <button onClick={() => reset()}>Back</button>
               </>
             ) : (
               <>
@@ -479,7 +552,13 @@ export function Banking({ db, apply, Form, Table, csv, flash }) {
                     "Party",
                     [
                       ["", "Choose party"],
-                      ...db.parties.map((p) => [p.id, p.name]),
+                      ...db.parties
+                        .filter((p) =>
+                          initial.direction === "Issued"
+                            ? p.type !== "Customer"
+                            : p.type !== "Supplier",
+                        )
+                        .map((p) => [p.id, p.name]),
                     ],
                   ],
                   day,

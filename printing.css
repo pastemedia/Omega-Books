@@ -125,6 +125,11 @@
   .Dark .canvas {
     background: #35373d;
   }
+  @media (prefers-color-scheme: dark) {
+    .app.System .canvas {
+      background: #35373d;
+    }
+  }
   .canvas .invoice {
     margin: auto;
     zoom: var(--previewZoom, var(--fit, 1));

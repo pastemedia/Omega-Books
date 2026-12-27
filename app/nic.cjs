@@ -10,24 +10,30 @@ function aes(key, bytes, encrypt = false) {
   );
   return Buffer.concat([cipher.update(bytes), cipher.final()]);
 }
-function profile(c) {
+function profile(c, skipKey = false) {
   if (
     !["IRP", "EWB"].includes(c.service) ||
     !["Test", "Live"].includes(c.environment)
   )
     throw Error("Choose NIC service and environment");
-  for (const k of [
-    "client",
-    "secret",
-    "username",
-    "password",
-    "auth",
-    "generate",
-    "key",
-  ])
-    if (!c[k]?.trim()) throw Error("Missing NIC " + k);
+  const labels = {
+    client: "Client ID",
+    secret: "Client secret",
+    username: "API username",
+    password: "API password",
+    auth: "Auth URL",
+    generate: "Generate URL",
+    ...(skipKey ? {} : { key: "NIC public key (PEM)" }),
+  };
+  for (const k of Object.keys(labels))
+    if (!c[k]?.trim()) throw Error("Enter NIC " + labels[k]);
   for (const value of [c.auth, c.generate, c.byIrn].filter(Boolean)) {
-    const u = new URL(value);
+    let u;
+    try {
+      u = new URL(value);
+    } catch {
+      throw Error("Invalid NIC URL: " + value);
+    }
     if (
       u.protocol !== "https:" ||
       u.port ||
@@ -37,16 +43,27 @@ function profile(c) {
       u.password ||
       !/(^|\.)(nic\.in|gst\.gov\.in)$/.test(u.hostname)
     )
-      throw Error("Use exact HTTPS endpoints issued by NIC");
-    if (/sandbox|trial|test|dev\./i.test(value) !== (c.environment === "Test"))
-      throw Error("Check NIC test / live endpoint selection");
+      throw Error(
+        "Use exact HTTPS endpoints on nic.in or gst.gov.in (no ports or query parameters)",
+      );
+    if (
+      /sandbox|trial|test|uat|staging|dev\./i.test(value) !==
+      (c.environment === "Test")
+    )
+      throw Error(
+        c.environment === "Test"
+          ? "Sandbox/Test profile requires a test/sandbox/UAT NIC URL"
+          : "Live profile cannot use a test/sandbox/UAT NIC URL",
+      );
   }
-  const publicKey = crypto.createPublicKey(c.key);
-  if (
-    publicKey.asymmetricKeyType !== "rsa" ||
-    publicKey.asymmetricKeyDetails.modulusLength < 2048
-  )
-    throw Error("Select NIC RSA public key");
+  if (!skipKey) {
+    const publicKey = crypto.createPublicKey(c.key);
+    if (
+      publicKey.asymmetricKeyType !== "rsa" ||
+      publicKey.asymmetricKeyDetails.modulusLength < 2048
+    )
+      throw Error("Select a valid 2048-bit+ NIC RSA public key");
+  }
   return c;
 }
 function payload(d, v, mode, saved = {}) {

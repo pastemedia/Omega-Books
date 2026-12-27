@@ -75,7 +75,7 @@ export function Fulfilment({
   const list = orders
     ? docs.filter((d) => d.kind === "Sales order")
     : ship
-      ? docs.filter((d) => d.kind === "Delivery challan" && d.invoiceId)
+      ? docs.filter((d) => d.kind === "Delivery challan")
       : adv
         ? advances
         : open.filter((r) => !only || r.followUpDue).map((r) => r.d);
@@ -108,7 +108,14 @@ export function Fulfilment({
           progress(d).status,
         ]
       : ship
-        ? [d.no, d.orderNo, d.date, name(d), d.sourceNo, M(d.total)]
+        ? [
+            d.no,
+            d.orderNo || "—",
+            d.date,
+            name(d),
+            d.sourceNo || "Standalone",
+            M(d.total),
+          ]
         : adv
           ? [
               d.no,
@@ -126,8 +133,44 @@ export function Fulfilment({
               lookup(d).last?.next || "—",
             ],
   );
+  const rawRows = list.map((d) =>
+    orders
+      ? [
+          d.no,
+          name(d),
+          sites.find((w) => w.id === (d.site || ""))?.name,
+          d.promised || "",
+          d.total / 100,
+          progress(d).status,
+        ]
+      : ship
+        ? [
+            d.no,
+            d.orderNo || "",
+            d.date,
+            name(d),
+            d.sourceNo || "Standalone",
+            d.total / 100,
+          ]
+        : adv
+          ? [
+              d.no,
+              d.date,
+              name(d),
+              d.total / 100,
+              advanceLeft(docs, d, applied) / 100,
+            ]
+          : [
+              d.no,
+              name(d),
+              d.dueDate || "",
+              lookup(d).amount / 100,
+              lookup(d).status,
+              lookup(d).last?.next || "",
+            ],
+  );
   const visible = rows
-    .map((row, j) => ({ row, d: list[j] }))
+    .map((row, j) => ({ row, raw: rawRows[j], d: list[j] }))
     .filter((r) => r.row.join(" ").toLowerCase().includes(q.toLowerCase()));
   const target = s && follow ? lookup(s) : null;
   const message = target
@@ -153,15 +196,17 @@ export function Fulfilment({
     s && adv
       ? open.filter((r) => r.d.party === s.party && r.d.date <= v.date)
       : [];
-  let total = "";
+  let total = "",
+    dispatchError = "";
   if (pending) {
     try {
       const draft = dispatchDraft(db, s, v);
       if (draft.lines.length) total = M(quote(db, draft).total);
     } catch (e) {
-      total = e.message;
+      dispatchError = e.message;
     }
   }
+  const [copied, setCopied] = useState(false);
   async function submit(type) {
     const result = await apply({ ...v, type, amount: paise(v.amount) });
     if (result) {
@@ -248,7 +293,11 @@ export function Fulfilment({
                             max={st.remaining[j]}
                             value={v.rows[j]?.qty ?? ""}
                             placeholder="0"
-                            onChange={(e) => edit(j, { qty: +e.target.value })}
+                            onChange={(e) =>
+                              edit(j, {
+                                qty: e.target.value === "" ? "" : +e.target.value,
+                              })
+                            }
                           />
                         </label>
                         {!!v.rows[j]?.qty && (
@@ -289,6 +338,11 @@ export function Fulfilment({
                       />
                     </label>
                   </div>
+                  {dispatchError && (
+                    <p className="alert" role="alert">
+                      {dispatchError}
+                    </p>
+                  )}
                   <p>
                     A credit invoice and delivery challan will be posted
                     together. Available advances {M(credits(s.party))}.
@@ -296,16 +350,25 @@ export function Fulfilment({
                   <div className="row">
                     <button
                       className="primary"
-                      onClick={() => submit("dispatch")}
+                      disabled={!!dispatchError}
+                      onClick={() =>
+                        confirm("Post invoice and delivery challan for " + total + "?") &&
+                        submit("dispatch")
+                      }
                     >
                       Dispatch & invoice {total}
                     </button>
                     <button
-                      onClick={() =>
-                        confirm(
-                          "Close all remaining quantities without shipping?",
-                        ) && submit("close")
-                      }
+                      onClick={() => {
+                        if (!String(v.note || "").trim())
+                          return submit("close");
+                        if (
+                          confirm(
+                            "Close all remaining quantities without shipping?",
+                          )
+                        )
+                          submit("close");
+                      }}
                     >
                       Close remainder
                     </button>
@@ -317,14 +380,16 @@ export function Fulfilment({
           {ship && (
             <>
               <p>
-                {s.orderNo} · {s.date} · {s.operator} · {s.note}
+                {s.orderNo || "Standalone challan"} · {s.date} · {s.operator} · {s.note}
               </p>
-              <button
-                className="primary"
-                onClick={() => preview(docs.find((d) => d.id === s.invoiceId))}
-              >
-                Open invoice {s.sourceNo}
-              </button>
+              {s.invoiceId && docs.find((d) => d.id === s.invoiceId) && (
+                <button
+                  className="primary"
+                  onClick={() => preview(docs.find((d) => d.id === s.invoiceId))}
+                >
+                  Open invoice {s.sourceNo}
+                </button>
+              )}
             </>
           )}
           {adv && (
@@ -360,7 +425,11 @@ export function Fulfilment({
                       });
                     }}
                   >
-                    <option value="">Select invoice</option>
+                    <option value="">
+                      {invoices.length
+                        ? "Select invoice"
+                        : "No open invoices dated on/before " + v.date}
+                    </option>
                     {invoices.map((r) => (
                       <option key={r.d.id} value={r.d.id}>
                         {r.d.no} · {M(r.amount)}
@@ -378,11 +447,21 @@ export function Fulfilment({
                     onChange={(e) => change({ amount: e.target.value })}
                   />
                 </label>
+                <label>
+                  Note (optional)
+                  <input
+                    value={v.note || ""}
+                    onChange={(e) => change({ note: e.target.value })}
+                  />
+                </label>
               </div>
               <button
                 className="primary"
                 disabled={!v.invoice}
-                onClick={() => submit("advance")}
+                onClick={() =>
+                  confirm("Apply advance of " + M(paise(v.amount)) + " to this invoice?") &&
+                  submit("advance")
+                }
               >
                 Apply advance
               </button>
@@ -403,16 +482,17 @@ export function Fulfilment({
               />
               <div className="row">
                 <button
-                  onClick={() => {
-                    const el =
-                      document.querySelector<HTMLTextAreaElement>(
-                        ".dispatch textarea",
-                      );
-                    el.select();
-                    document.execCommand("copy");
-                  }}
+                  onClick={() =>
+                    navigator.clipboard
+                      .writeText(message)
+                      .then(() => {
+                        setCopied(true);
+                        setTimeout(() => setCopied(false), 2000);
+                      })
+                      .catch(() => {})
+                  }
                 >
-                  <Copy /> Copy reminder
+                  <Copy /> {copied ? "Copied!" : "Copy reminder"}
                 </button>
                 <button onClick={() => receipt(s.party, s.id, target.amount)}>
                   Record payment
@@ -471,7 +551,14 @@ export function Fulfilment({
               Due for follow-up
             </button>
           )}
-          <button onClick={() => csv([heads, ...visible.map((r) => r.row)])}>
+          <button
+            onClick={() =>
+              csv(
+                [heads, ...visible.map((r) => r.raw)],
+                "fulfilment-" + tab.toLowerCase(),
+              )
+            }
+          >
             <Download /> Export CSV
           </button>
         </div>
@@ -490,7 +577,7 @@ export function Fulfilment({
                 .map((d) => [
                   d.date,
                   d.sourceNo,
-                  d.allocations[0].no,
+                  d.allocations?.[0]?.no || "—",
                   M(d.total),
                 ])}
             />

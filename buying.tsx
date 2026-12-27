@@ -45,6 +45,12 @@ export function Buying({ db, owner, apply, draft, preview, Table, csv }) {
   const buying = tab === "Orders",
     received = tab === "Receipts",
     rates = tab === "Supplier prices";
+  const suppliers = React.useMemo(() => {
+    const filtered = db.parties.filter((p) => p.type !== "Customer");
+    return filtered.length ? filtered : db.parties;
+  }, [db.parties]);
+  const activeItem = db.items.find((i) => i.id === item)?.id || db.items[0]?.id || "";
+  const activeParty = suppliers.find((p) => p.id === party)?.id || suppliers[0]?.id || "";
   const list = React.useMemo(
     () =>
       buying
@@ -52,9 +58,9 @@ export function Buying({ db, owner, apply, draft, preview, Table, csv }) {
         : received
           ? receipts
           : rates
-            ? supplierPrices(db, item)
+            ? supplierPrices(db, activeItem)
             : reorderPlan(db, site),
-    [db, tab, site, item, date()],
+    [db, tab, site, activeItem, date()],
   );
   const heads = buying
     ? ["Order", "Date", "Supplier", "Warehouse", "Total", "Status"]
@@ -102,8 +108,39 @@ export function Buying({ db, owner, apply, draft, preview, Table, csv }) {
               M(d.offer?.price ?? d.i.cost),
             ],
   );
+  const rawRows = list.map((d) =>
+    buying
+      ? [
+          d.no,
+          d.date,
+          d.person?.name,
+          location(d.site),
+          d.total / 100,
+          orderStatus(db, d, index).status,
+        ]
+      : received
+        ? [
+            d.no,
+            d.date,
+            d.person?.name,
+            d.sourceNo,
+            d.total / 100,
+            bill(d)?.no || "Awaiting bill",
+          ]
+        : rates
+          ? [name(d.party), d.source, d.date, d.expiry || "", d.price / 100]
+          : [
+              d.i.name,
+              d.stock,
+              d.incoming,
+              d.level,
+              d.qty,
+              name(d.offer?.party),
+              (d.offer?.price ?? d.i.cost) / 100,
+            ],
+  );
   const visible = data
-    .map((row, j) => ({ row, d: list[j] }))
+    .map((row, j) => ({ row, raw: rawRows[j], d: list[j] }))
     .filter((v) => v.row.join(" ").toLowerCase().includes(query.toLowerCase()));
   function select(id = "") {
     S(id);
@@ -120,7 +157,35 @@ export function Buying({ db, owner, apply, draft, preview, Table, csv }) {
     R({ ...rows, [j]: { ...rows[j], ...patch } });
   }
   async function act(type) {
-    if (await apply({ type, id, rows, date: day, note, ref: note })) {
+    if (
+      type === "close" &&
+      !note.trim()
+    )
+      return apply({ type, id, rows, date: day, note, ref: note });
+    if (
+      type === "reject" &&
+      !note.trim()
+    )
+      return apply({ type, id, rows, date: day, note, ref: note });
+    const billPrices =
+      type === "bill" && selected
+        ? selected.lines.map((l, j) =>
+            rows[j]?.price !== undefined && rows[j]?.price !== ""
+              ? Math.round(Number(rows[j].price) * 100)
+              : l.price,
+          )
+        : undefined;
+    if (
+      await apply({
+        type,
+        id,
+        rows,
+        ...(billPrices ? { prices: billPrices } : {}),
+        date: day,
+        note,
+        ref: note,
+      })
+    ) {
       if (type === "receive") change("Receipts");
       else if (type === "bill") select();
       else {
@@ -146,7 +211,7 @@ export function Buying({ db, owner, apply, draft, preview, Table, csv }) {
         ))}
       </div>
       {selected && (
-        <article>
+        <article ref={(el) => el?.scrollIntoView?.({ block: "nearest" })}>
           <div className="row">
             <h3>
               {selected.no} · {selected.person?.name} ·{" "}
@@ -159,7 +224,8 @@ export function Buying({ db, owner, apply, draft, preview, Table, csv }) {
           </div>
           {status?.events.map((e, j) => (
             <p key={j}>
-              {e.type} · {e.user} · {new Date(e.time).toLocaleString()} {e.note}
+              {e.type[0].toUpperCase() + e.type.slice(1)} · {e.user} ·{" "}
+              {new Date(e.time).toLocaleString()} {e.note}
             </p>
           ))}
           <Table
@@ -171,7 +237,19 @@ export function Buying({ db, owner, apply, draft, preview, Table, csv }) {
             ]}
             rows={selected.lines.map((l, j) => [
               l.name,
-              M(l.price),
+              received && !bill(selected) ? (
+                <input
+                  aria-label={"Bill price " + l.name}
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={rows[j]?.price ?? l.price / 100}
+                  onChange={(e) => update(j, { price: e.target.value })}
+                  style={{ width: 100 }}
+                />
+              ) : (
+                M(l.price)
+              ),
               l.qty,
               ...(buying ? [status.remaining[j]] : []),
             ])}
@@ -215,7 +293,11 @@ export function Buying({ db, owner, apply, draft, preview, Table, csv }) {
                           step=".001"
                           placeholder="0"
                           value={rows[j]?.qty ?? ""}
-                          onChange={(e) => update(j, { qty: +e.target.value })}
+                          onChange={(e) =>
+                            update(j, {
+                              qty: e.target.value === "" ? "" : +e.target.value,
+                            })
+                          }
                         />
                       </label>
                       {!!rows[j]?.qty && (
@@ -240,8 +322,8 @@ export function Buying({ db, owner, apply, draft, preview, Table, csv }) {
           {received && !bill(selected) && (
             <p>
               Match the supplier invoice to this receipt for {M(selected.total)}
-              . This records a credit purchase without adding stock again.
-              Verify the quantities, taxes and prices first.
+              . Adjust unit prices above if the supplier bill differs (any
+              difference posts to Inventory variance).
             </p>
           )}
           {((pending && owner) ||
@@ -268,23 +350,44 @@ export function Buying({ db, owner, apply, draft, preview, Table, csv }) {
               <div className="row">
                 {pending && owner && (
                   <>
-                    <button className="primary" onClick={() => act("approve")}>
+                    <button
+                      className="primary"
+                      onClick={() =>
+                        confirm("Approve purchase order " + selected.no + "?") &&
+                        act("approve")
+                      }
+                    >
                       Approve order
                     </button>
-                    <button onClick={() => act("reject")}>Reject order</button>
+                    <button
+                      onClick={() => {
+                        if (!note.trim()) return act("reject");
+                        if (confirm("Permanently reject " + selected.no + "?"))
+                          act("reject");
+                      }}
+                    >
+                      Reject order
+                    </button>
                   </>
                 )}
                 {canReceive && (
                   <>
-                    <button className="primary" onClick={() => act("receive")}>
+                    <button
+                      className="primary"
+                      onClick={() =>
+                        confirm("Post goods receipt for " + selected.no + "?") &&
+                        act("receive")
+                      }
+                    >
                       Post receipt
                     </button>
                     {owner && (
                       <button
-                        onClick={() =>
-                          confirm("Close unreceived quantities?") &&
-                          act("close")
-                        }
+                        onClick={() => {
+                          if (!note.trim()) return act("close");
+                          if (confirm("Close unreceived quantities?"))
+                            act("close");
+                        }}
                       >
                         Close remainder
                       </button>
@@ -292,7 +395,13 @@ export function Buying({ db, owner, apply, draft, preview, Table, csv }) {
                   </>
                 )}
                 {received && (
-                  <button className="primary" onClick={() => act("bill")}>
+                  <button
+                    className="primary"
+                    onClick={() =>
+                      confirm("Record supplier bill for " + selected.no + "?") &&
+                      act("bill")
+                    }
+                  >
                     Record supplier bill
                   </button>
                 )}
@@ -314,8 +423,8 @@ export function Buying({ db, owner, apply, draft, preview, Table, csv }) {
               if (
                 await apply({
                   type: "quote",
-                  item,
-                  party,
+                  item: activeItem,
+                  party: activeParty,
                   price: paise(price),
                   expiry,
                 })
@@ -327,7 +436,7 @@ export function Buying({ db, owner, apply, draft, preview, Table, csv }) {
               <label>
                 Product
                 <select
-                  value={item}
+                  value={activeItem}
                   onChange={(e) => {
                     I(e.target.value);
                     V("");
@@ -343,13 +452,13 @@ export function Buying({ db, owner, apply, draft, preview, Table, csv }) {
               <label>
                 Supplier
                 <select
-                  value={party}
+                  value={activeParty}
                   onChange={(e) => {
                     P(e.target.value);
                     V("");
                   }}
                 >
-                  {db.parties.map((p) => (
+                  {suppliers.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
                     </option>
@@ -412,7 +521,14 @@ export function Buying({ db, owner, apply, draft, preview, Table, csv }) {
             value={query}
             onChange={(e) => Q(e.target.value)}
           />
-          <button onClick={() => csv([heads, ...visible.map((v) => v.row)])}>
+          <button
+            onClick={() =>
+              csv(
+                [heads, ...visible.map((v) => v.raw)],
+                "procurement-" + tab.toLowerCase().replace(/\s+/g, "-"),
+              )
+            }
+          >
             <Download /> Export CSV
           </button>
         </div>
@@ -424,10 +540,10 @@ export function Buying({ db, owner, apply, draft, preview, Table, csv }) {
             if (buying || received) select(d.id);
             else if (rates)
               draft(
-                db.items.find((i) => i.id === item),
+                db.items.find((i) => i.id === activeItem),
                 d,
                 1,
-                site,
+                "",
               );
             else draft(d.i, d.offer, d.qty, site);
           }}

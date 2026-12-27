@@ -218,3 +218,66 @@ test("Combined generation cannot duplicate a recorded e-way bill", () => {
     /already recorded/,
   );
 });
+
+test("nicStatus returns non-secret config and nicReconcile resolves timed-out pending request", async () => {
+  const db = new DatabaseSync(":memory:");
+  const store = require("./app/store.cjs")(db);
+  store.atomic(() => store.write("company", null, books));
+  const root = fs.mkdtempSync("/tmp/nic-reconcile-");
+  fs.writeFileSync(root + "/key.pem", key);
+  const run = require("./app/nic-desk.cjs")({
+    db,
+    root,
+    storage: {
+      isEncryptionAvailable: () => true,
+      encryptString: (s) => Buffer.from(s),
+      decryptString: (b) => b.toString(),
+    },
+    dialog: {
+      showOpenDialogSync: () => [root + "/key.pem"],
+      showMessageBoxSync: () => 1,
+    },
+    store,
+    transaction: store.atomic,
+    log: () => {},
+    daily: () => {},
+    issue: async (c, g, m, p, reserve) => {
+      reserve();
+      throw Error("timeout");
+    },
+  });
+  const args = {
+    ...config,
+    rev: books.rev,
+    mode: "E-invoice",
+    no: invoice.no,
+    sale,
+    fields,
+  };
+  const call = (m, p = args) => run("company", "owner", books, m, p);
+  await call("nicSave", config);
+  const savedStatus = await call("nicStatus");
+  assert.equal(savedStatus.config.username, config.username);
+  assert.equal(savedStatus.config.client, config.client);
+  assert.equal(savedStatus.config.password, undefined);
+  assert.equal(savedStatus.config.secret, undefined);
+
+  await assert.rejects(call("nicGenerate"), /unknown/);
+  const pendingStatus = await call("nicStatus");
+  assert.equal(pendingStatus.pending.length, 1);
+
+  const reconciled = await call("nicReconcile", {
+    ...args,
+    ref: pendingStatus.pending[0].ref,
+    irn,
+    ack: "ACK-99",
+    sale,
+  });
+  assert.equal(reconciled.pending.length, 0);
+  assert.ok(reconciled.data);
+  assert.equal(reconciled.data.docs[0].kind, "Sale");
+  assert.equal(reconciled.data.finance.portal[sale.id].irn, irn);
+  assert.equal(reconciled.data.finance.portal[sale.id].ack, "ACK-99");
+  db.close();
+});
+

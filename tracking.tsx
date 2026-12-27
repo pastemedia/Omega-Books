@@ -26,6 +26,17 @@ export function Tags({
   const choices = (item.lots || [])
     .filter((l) => l.site === (site || "") && l.qty > 0)
     .sort((a, b) => (a.expiry || "9999").localeCompare(b.expiry || "9999"));
+  const selectedSerials = new Set(
+    serial
+      ? String(value.serials || "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [],
+  );
+  const filteredChoices = serial
+    ? choices.filter((l) => !selectedSerials.has(l.code))
+    : choices;
   const title = serial ? "Serial numbers" : "Batch code";
   return (
     <div className="form tagFields">
@@ -35,7 +46,7 @@ export function Tags({
           aria-label={title}
           placeholder={serial ? "Separate with commas" : "Enter batch"}
           value={value[key] || ""}
-          onChange={(e) => onChange({ [key]: e.target.value, expiry: "" })}
+          onChange={(e) => onChange({ [key]: e.target.value })}
         />
       </label>
       {incoming && (
@@ -48,7 +59,7 @@ export function Tags({
           />
         </label>
       )}
-      {!!choices.length && (
+      {!!filteredChoices.length && (
         <label>
           On hand
           <select
@@ -56,18 +67,20 @@ export function Tags({
             value=""
             onChange={(e) => {
               const code = e.target.value;
-              if (code)
+              if (code) {
+                const picked = choices.find((l) => l.code === code);
                 onChange({
                   [key]:
-                    serial && value.serials
+                    serial && value.serials && incoming
                       ? value.serials + ", " + code
                       : code,
-                  expiry: "",
+                  expiry: picked?.expiry || "",
                 });
+              }
             }}
           >
             <option value="">Choose stock</option>
-            {choices.map((l) => (
+            {filteredChoices.map((l) => (
               <option key={l.code} value={l.code}>
                 {l.code} · {l.qty}{" "}
                 {l.expiry &&
@@ -81,27 +94,29 @@ export function Tags({
   );
 }
 function Labels({ i }) {
-  const [copies, C] = useState(1);
+  const [copies, C] = useState<any>(1);
   const code = i.barcode || i.sku || "";
+  const svgMarkup = React.useMemo(() => {
+    if (!/^[ -~]{1,24}$/.test(code)) return "";
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    JsBarcode(svg, code, {
+      format: "CODE128",
+      width: 2,
+      height: 68,
+      fontSize: 20,
+      margin: 20,
+      marginTop: 4,
+      marginBottom: 4,
+    });
+    return svg.innerHTML;
+  }, [code]);
   if (!/^[ -~]{1,24}$/.test(code))
     return <p>Set a barcode or SKU with 1–24 printable ASCII characters.</p>;
+  const count = Number(copies);
   const label = (
     <div className="stockLabel">
       <b>{i.name}</b>
-      <svg
-        ref={(el) => {
-          if (el)
-            JsBarcode(el, code, {
-              format: "CODE128",
-              width: 2,
-              height: 68,
-              fontSize: 20,
-              margin: 20,
-              marginTop: 4,
-              marginBottom: 4,
-            });
-        }}
-      />
+      <svg viewBox="0 0 220 96" dangerouslySetInnerHTML={{ __html: svgMarkup }} />
       <span>{money(i.price)}</span>
     </div>
   );
@@ -115,12 +130,12 @@ function Labels({ i }) {
             min="1"
             max="240"
             value={copies}
-            onChange={(e) => C(+e.target.value)}
+            onChange={(e) => C(e.target.value === "" ? "" : +e.target.value)}
           />
         </label>
         <button
           className="primary"
-          disabled={!Number.isInteger(copies) || copies < 1 || copies > 240}
+          disabled={!Number.isInteger(count) || count < 1 || count > 240}
           onClick={() => window.print()}
         >
           <Printer /> Print labels
@@ -135,7 +150,7 @@ function Labels({ i }) {
         <div className="labelSheet">
           <style>{"@media print { @page {size:A4;margin:10mm} }"}</style>
           {Array.from(
-            { length: Math.min(240, Math.max(0, copies)) },
+            { length: Math.min(240, Math.max(0, count || 0)) },
             (_, j) => (
               <div key={j}>{label}</div>
             ),
@@ -158,11 +173,11 @@ export function Tracking({ tab, db, apply, Table, csv }) {
   });
   const [query, Q] = useState(""),
     [alerts, A] = useState(false);
-  const i = goods.find((i) => i.id === v.item);
+  const i = goods.find((i) => i.id === v.item) || goods[0];
   if (!i) return <article>Add a stocked product in Inventory first.</article>;
   const count = tab === "Stock count",
     labels = tab === "Labels";
-  const update = (patch) => V({ ...v, ...patch });
+  const update = (patch) => V({ ...v, item: i.id, ...patch });
   const reset = (patch) =>
     update({ batch: "", serials: "", expiry: "", qty: "", note: "", ...patch });
   const mode = i.tracking || (count ? "" : v.mode);
@@ -326,7 +341,7 @@ export function Tracking({ tab, db, apply, Table, csv }) {
               mode={mode}
               value={v}
               site={v.site}
-              incoming
+              incoming={!count}
               onChange={update}
             />
             <div className="form">
@@ -336,6 +351,7 @@ export function Tracking({ tab, db, apply, Table, csv }) {
                   type="number"
                   required
                   min="0"
+                  max={count && mode === "Serial" ? 1 : undefined}
                   step={mode === "Serial" ? 1 : 0.001}
                   value={v.qty}
                   onChange={(e) => update({ qty: e.target.value })}

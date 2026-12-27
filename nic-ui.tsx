@@ -4,23 +4,40 @@ export function NIC({ nic, d, mode, v, Form, saved, setup = false }: any) {
   const desk = (window as any).desk;
   const operation = mode === "E-way bill" && saved?.irn ? "E-way by IRN" : mode;
   const service = operation === "E-way bill" ? "EWB" : "IRP";
-  const [environment, E] = useState("Test"),
+  const storageKey = "nicEnv:" + (d?.settings?.gst || "default");
+  const [environment, setEnv] = useState(
+      () => localStorage.getItem(storageKey) || "Test",
+    ),
     [info, S] = useState<any>(),
     [fields, F] = useState<any>({}),
+    [rec, setRec] = useState<Record<string, any>>({}),
     [busy, B] = useState(false),
-    [notice, N] = useState("");
+    [notice, N] = useState(""),
+    [noticeErr, setNoticeErr] = useState(false);
+  const E = (next) => {
+    setEnv(next);
+    try {
+      localStorage.setItem(storageKey, next);
+    } catch {}
+  };
   const params = { environment, service };
   useEffect(() => {
     let active = true;
     S(null);
     N("");
-    F({});
+    setNoticeErr(false);
     desk("nicStatus", params)
       .then((r) => {
-        if (active) S(r);
+        if (!active) return;
+        S(r);
+        if (r?.config) F({ ...r.config, keepKey: true });
+        else F({});
       })
       .catch((e) => {
-        if (active) N(e.message);
+        if (active) {
+          N(e.message);
+          setNoticeErr(true);
+        }
       });
     return () => {
       active = false;
@@ -29,6 +46,7 @@ export function NIC({ nic, d, mode, v, Form, saved, setup = false }: any) {
   async function run(method, extra = {}) {
     B(true);
     N("");
+    setNoticeErr(false);
     try {
       const r = await desk(method, { ...params, ...extra });
       if (!r) return;
@@ -41,10 +59,18 @@ export function NIC({ nic, d, mode, v, Form, saved, setup = false }: any) {
         else nic.done(r);
       } else {
         S(r);
-        F({});
+        if (method === "nicReconcile" && r.data && nic?.done) {
+          nic.done({ data: r.data, warning: "NIC request reconciled." });
+        } else if (method === "nicSave" && r.config) {
+          F({ ...r.config, keepKey: true });
+          N("NIC profile saved.");
+        } else if (method === "nicClear") {
+          F({});
+        }
       }
     } catch (e) {
       N(e.message);
+      setNoticeErr(true);
       try {
         S(await desk("nicStatus", params));
       } catch {}
@@ -70,7 +96,8 @@ export function NIC({ nic, d, mode, v, Form, saved, setup = false }: any) {
             <option value="Test">Sandbox</option>
             <option value="Live">Live issuance</option>
           </select>
-          <span>
+          <span className={environment === "Live" ? "lowStock" : ""}>
+            {environment === "Live" ? "LIVE" : "SANDBOX"} ·{" "}
             {info?.configured ? "Profile saved" : "Connection required"} ·{" "}
             {d.settings.gst}
           </span>
@@ -79,9 +106,9 @@ export function NIC({ nic, d, mode, v, Form, saved, setup = false }: any) {
           <details open={!info.configured}>
             <summary>NIC connection settings</summary>
             <p>
-              Enter only NIC-issued HTTPS URLs and API credentials. Select the
-              matching NIC encryption public key when saving. Credentials stay
-              encrypted on this computer.
+              Enter only NIC-issued HTTPS URLs and API credentials. Leave
+              secrets blank to keep saved values when updating URLs. Credentials
+              stay encrypted on this computer.
             </p>
             <Form
               v={fields}
@@ -96,40 +123,97 @@ export function NIC({ nic, d, mode, v, Form, saved, setup = false }: any) {
                 ["client", "Client ID"],
                 [
                   "secret",
-                  "Client secret",
+                  info.configured ? "Client secret (blank = keep saved)" : "Client secret",
                   "password",
                   { autoComplete: "new-password" },
                 ],
                 ["username", "API username"],
                 [
                   "password",
-                  "API password",
+                  info.configured ? "API password (blank = keep saved)" : "API password",
                   "password",
                   { autoComplete: "new-password" },
                 ],
               ]}
             />
-            <button type="button" onClick={() => run("nicSave", fields)}>
-              Choose public key & save
-            </button>
-            {info.configured && (
-              <button type="button" onClick={() => run("nicClear")}>
-                Disconnect
+            <div className="tabs">
+              {info.configured && (
+                <button
+                  type="button"
+                  onClick={() => run("nicSave", { ...fields, keepKey: true })}
+                >
+                  Save settings (keep key)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => run("nicSave", { ...fields, keepKey: false })}
+              >
+                Choose public key & save
               </button>
-            )}
+              {info.configured && (
+                <button type="button" onClick={() => run("nicClear")}>
+                  Disconnect
+                </button>
+              )}
+            </div>
           </details>
         )}
-        {info?.pending.map((r) => (
-          <p key={r.ref}>
-            Unresolved · {r.ref} · Check NIC before proceeding.{" "}
-            <button
-              type="button"
-              onClick={() => run("nicRelease", { ref: r.ref })}
-            >
-              Confirm no issuance
-            </button>
-          </p>
-        ))}
+        {info?.pending.map((r) => {
+          const isEwb = r.ref.endsWith("/EWB");
+          const cur = rec[r.ref] || {};
+          return (
+            <div key={r.ref} className="alert">
+              <p style={{ marginTop: 0 }}>
+                <b>Unresolved · {r.ref}</b>
+                {r.created_at ? ` · ${new Date(r.created_at).toLocaleString()}` : ""}
+                {r.draft ? " · Blocks POS checkout for " + r.number : ""}
+                <br />
+                Check the NIC portal before proceeding.
+              </p>
+              <div className="row" style={{ flexWrap: "wrap" }}>
+                <input
+                  aria-label={isEwb ? "Issued E-way bill number" : "Issued IRN"}
+                  placeholder={
+                    isEwb
+                      ? "12-digit EWB if issued"
+                      : "64-char IRN if issued"
+                  }
+                  value={isEwb ? cur.eway || "" : cur.irn || ""}
+                  onChange={(e) =>
+                    setRec({
+                      ...rec,
+                      [r.ref]: {
+                        ...cur,
+                        [isEwb ? "eway" : "irn"]: e.target.value,
+                      },
+                    })
+                  }
+                  style={{ flex: 1, minWidth: 220 }}
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    run("nicReconcile", {
+                      ref: r.ref,
+                      irn: cur.irn || "",
+                      eway: cur.eway || "",
+                      sale: nic?.sale,
+                    })
+                  }
+                >
+                  Record issued reference
+                </button>
+                <button
+                  type="button"
+                  onClick={() => run("nicRelease", { ref: r.ref })}
+                >
+                  Confirm no issuance
+                </button>
+              </div>
+            </div>
+          );
+        })}
         {!setup && (
           <>
             <p>
@@ -163,7 +247,11 @@ export function NIC({ nic, d, mode, v, Form, saved, setup = false }: any) {
           </>
         )}
       </fieldset>
-      {notice && <p role="status">{notice}</p>}
+      {notice && (
+        <p role={noticeErr ? "alert" : "status"} className={noticeErr ? "alert" : ""}>
+          {notice}
+        </p>
+      )}
     </article>
   );
 }

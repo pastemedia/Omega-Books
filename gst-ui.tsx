@@ -65,7 +65,11 @@ export function Supply({
   const [mode, T] = useState(initial);
   const [v, V] = useState<any>({
     fromAddress: d.settings.address || "",
+    fromCity: d.settings.city || "",
+    fromPin: d.settings.pin || "",
     toAddress: d.person?.address || "",
+    toCity: d.person?.city || "",
+    toPin: d.person?.pin || "",
     vehicleType: "R",
   });
   let json, error;
@@ -106,7 +110,7 @@ export function Supply({
       <p>
         Regular domestic supply only · Direct dispatch to the billing address.
         Transport supports road vehicles. Use the IRP route where e-invoicing
-        applies.
+        applies. (Tip: Save City & PIN in Settings / Parties to pre-fill.)
       </p>
       <Form
         v={v}
@@ -135,25 +139,24 @@ export function Supply({
               ]),
         ]}
       />
-      {error ? (
-        <p role="alert">{error}</p>
-      ) : (
-        <>
-          {nic && (
-            <NIC
-              key={mode}
-              nic={nic}
-              d={d}
-              saved={saved}
-              mode={mode}
-              v={v}
-              Form={Form}
-            />
-          )}
-          {!(mode === "E-way bill" && saved?.irn) && (
-            <Export file={mode + "-" + d.no} json={json} />
-          )}
-        </>
+      {error && (
+        <p role="alert" className="alert">
+          {error}
+        </p>
+      )}
+      {nic && (
+        <NIC
+          key={mode}
+          nic={nic}
+          d={d}
+          saved={saved}
+          mode={mode}
+          v={v}
+          Form={Form}
+        />
+      )}
+      {!error && !(mode === "E-way bill" && saved?.irn) && (
+        <Export file={mode + "-" + d.no} json={json} />
       )}
     </>
   );
@@ -163,28 +166,39 @@ export function Portal({ direct, nic, db, Form, Table, apply, owner, csv }) {
     [id, I] = useState(""),
     [refs, R] = useState<any>({});
   const [format, setFormat] = useState("GST3.2.4"),
-    [choices, choose] = useState({}),
-    [selected, select] = useState("");
+    [selected, select] = useState(""),
+    [excludeFlagged, setExclude] = useState(false),
+    [fixDoc, setFixDoc] = useState<any>(null);
+  const choices = db.finance?.gstClassifications || {};
   const report = useMemo(
-    () => gstr1(db, month, format, choices),
-    [db, month, format, choices],
+    () => gstr1(db, month, format, {}, excludeFlagged),
+    [db, month, format, excludeFlagged],
   );
   const sources = db.docs.filter(
     (d) =>
       ["Sale", "Sales return"].includes(d.kind) && d.date.slice(0, 7) === month,
   );
   const current = choices[selected] || {};
-  function classify(entry) {
-    const next = { ...choices };
-    if (!entry.kind) delete next[selected];
-    else next[selected] = entry;
-    choose(next);
+  const [draftClass, setDraftClass] = useState<any>(null);
+  const classForm = draftClass?.id === selected ? draftClass : current;
+  async function saveClass(entry) {
+    setDraftClass({ id: selected, ...entry });
+    if (entry.kind === "operator" && !/^[A-Z0-9]{15}$/i.test(entry.etin || ""))
+      return;
+    if (await apply({ type: "gstClassify", id: selected, kind: entry.kind || "", etin: entry.etin || "" }))
+      setDraftClass(null);
   }
   const invoices = db.docs.filter(
     (d) => d.kind === "Sale" && d.date.slice(0, 7) === month,
   );
   const d = invoices.find((i) => i.id === id),
     saved = db.finance?.portal?.[id];
+  const classLabel = {
+    nil_amt: "Nil rated",
+    expt_amt: "Exempt",
+    ngsup_amt: "Non-GST",
+    operator: "E-commerce",
+  };
   return (
     <>
       <h3>
@@ -205,23 +219,27 @@ export function Portal({ direct, nic, db, Form, Table, apply, owner, csv }) {
           value={month}
           onChange={(e) => {
             M(e.target.value);
-            choose({});
             select("");
+            setDraftClass(null);
             I("");
             R({});
+            setFixDoc(null);
           }}
         />
       </label>
       <p>
         This month overrides the report dates above. Choose a sale for transport
-        or IRP details.
+        or IRP details. (B2B credit notes are included in GSTR-1 CDNR; e-invoice
+        generation supports sales invoices only.)
       </p>
       <select
         aria-label="Export document"
         value={id}
         onChange={(e) => {
-          I(e.target.value);
-          R({});
+          const nextId = e.target.value;
+          I(nextId);
+          const nextSaved = db.finance?.portal?.[nextId];
+          R(nextSaved && !nextSaved.nic ? { irn: nextSaved.irn || "", eway: nextSaved.eway || "" } : {});
         }}
       >
         <option value="">
@@ -283,13 +301,28 @@ export function Portal({ direct, nic, db, Form, Table, apply, owner, csv }) {
                   ["eway", "E-way bill number"],
                 ]}
               />
-              <button
-                onClick={async () => {
-                  if (await apply({ type: "portal", id, ...refs })) R({});
-                }}
-              >
-                Record references
-              </button>
+              <div className="tabs">
+                <button
+                  onClick={async () => {
+                    if (await apply({ type: "portal", id, ...refs })) R({});
+                  }}
+                >
+                  Record references
+                </button>
+                {saved && !saved.nic && (
+                  <button
+                    onClick={async () => {
+                      if (
+                        confirm("Clear manually recorded IRN / E-way references?") &&
+                        (await apply({ type: "portal", id, clear: true }))
+                      )
+                        R({});
+                    }}
+                  >
+                    Clear manual reference
+                  </button>
+                )}
+              </div>
             </>
           )}
         </>
@@ -315,29 +348,33 @@ export function Portal({ direct, nic, db, Form, Table, apply, owner, csv }) {
               <details>
                 <summary>
                   Nil, exempt, non-GST and e-commerce supplies ·{" "}
-                  {Object.keys(choices).length} classified
+                  {Object.keys(choices).length} classified (saved)
                 </summary>
                 <p>
-                  Selections apply to whole documents for this export session.
-                  Review mixed supplies separately. Operator totals supplement
-                  sales already included.
+                  Selections apply to whole documents and are saved with company
+                  records. Review mixed supplies separately. Operator totals
+                  supplement sales already included.
                 </p>
                 <select
                   aria-label="Classify document"
                   value={selected}
-                  onChange={(e) => select(e.target.value)}
+                  onChange={(e) => {
+                    select(e.target.value);
+                    setDraftClass(null);
+                  }}
                 >
                   <option value="">Select document</option>
                   {sources.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.no} · {money(s.total)} {choices[s.id]?.kind}
+                      {s.no} · {money(s.total)}{" "}
+                      {choices[s.id]?.kind ? "· " + (classLabel[choices[s.id].kind] || choices[s.id].kind) : ""}
                     </option>
                   ))}
                 </select>
                 {selected && (
                   <Form
-                    v={current}
-                    set={classify}
+                    v={classForm}
+                    set={saveClass}
                     fields={[
                       [
                         "kind",
@@ -350,7 +387,7 @@ export function Portal({ direct, nic, db, Form, Table, apply, owner, csv }) {
                           ["operator", "E-commerce operator · TCS"],
                         ],
                       ],
-                      ...(current.kind === "operator"
+                      ...(classForm.kind === "operator"
                         ? [["etin", "Operator GSTIN"]]
                         : []),
                     ]}
@@ -384,14 +421,129 @@ export function Portal({ direct, nic, db, Form, Table, apply, owner, csv }) {
                 invoices before upload to avoid duplication.
               </p>
             )}
+          {fixDoc && (
+            <article className="journalEditor">
+              <div className="row">
+                <h4>Fix GST metadata · {fixDoc.no}</h4>
+                <button type="button" onClick={() => setFixDoc(null)}>
+                  Cancel
+                </button>
+              </div>
+              <p>
+                Updates compliance metadata (GSTIN / HSN / UQC unit) for GSTR-1
+                export without altering posted invoice amounts or taxes.
+              </p>
+              <label>
+                Buyer GSTIN (blank = consumer)
+                <input
+                  value={fixDoc.gst}
+                  onChange={(e) => setFixDoc({ ...fixDoc, gst: e.target.value })}
+                />
+              </label>
+              {fixDoc.lines.map((l, idx) => (
+                <div className="form" key={idx}>
+                  <label>
+                    {l.name} · HSN / SAC
+                    <input
+                      value={l.hsn}
+                      onChange={(e) =>
+                        setFixDoc({
+                          ...fixDoc,
+                          lines: fixDoc.lines.map((x, j) =>
+                            j === idx ? { ...x, hsn: e.target.value } : x,
+                          ),
+                        })
+                      }
+                    />
+                  </label>
+                  <label>
+                    {l.name} · UQC Unit
+                    <input
+                      value={l.unit}
+                      onChange={(e) =>
+                        setFixDoc({
+                          ...fixDoc,
+                          lines: fixDoc.lines.map((x, j) =>
+                            j === idx ? { ...x, unit: e.target.value } : x,
+                          ),
+                        })
+                      }
+                    />
+                  </label>
+                </div>
+              ))}
+              <button
+                className="primary"
+                onClick={async () => {
+                  if (
+                    await apply({
+                      type: "gstFix",
+                      id: fixDoc.id,
+                      gst: fixDoc.gst,
+                      lineFixes: fixDoc.lines.map((l, index) => ({
+                        index,
+                        hsn: l.hsn,
+                        unit: l.unit,
+                      })),
+                    })
+                  )
+                    setFixDoc(null);
+                }}
+              >
+                Save GST metadata
+              </button>
+            </article>
+          )}
           {report.issues.length ? (
             <>
-              <button
-                onClick={() => csv([["Document", "Issue"], ...report.issues])}
-              >
-                Download issues
-              </button>
-              <Table heads={["Document", "Issue"]} rows={report.issues} />
+              <div className="tabs">
+                <button
+                  onClick={() =>
+                    csv([["Document", "Issue"], ...report.issues], "GST-Issues-" + month)
+                  }
+                >
+                  Download issues
+                </button>
+                <label className="row" style={{ gap: 6 }}>
+                  <input
+                    type="checkbox"
+                    checked={excludeFlagged}
+                    onChange={(e) => setExclude(e.target.checked)}
+                  />
+                  Export valid invoices only (exclude flagged)
+                </label>
+              </div>
+              <Table
+                heads={["Document", "Issue"]}
+                rows={report.issues}
+                click={(idx) => {
+                  const [docNo] = report.issues[idx];
+                  const docId = report.issueDocs?.[docNo];
+                  const target = docId && db.docs.find((x) => x.id === docId);
+                  if (target && owner) {
+                    const prevFix = db.finance?.gstFixes?.[target.id];
+                    setFixDoc({
+                      id: target.id,
+                      no: target.no,
+                      gst: prevFix?.gst ?? target.person?.gst ?? "",
+                      lines: target.lines.map((l, i) => {
+                        const lf = prevFix?.lineFixes?.find((x) => x.index === i);
+                        return {
+                          name: l.name,
+                          hsn: lf?.hsn ?? l.hsn ?? "",
+                          unit: lf?.unit ?? l.unit ?? "",
+                        };
+                      }),
+                    });
+                  }
+                }}
+              />
+              {excludeFlagged && report.json && (
+                <Export
+                  file={"GSTR1-Partial-" + report.json.gstin + "-" + month}
+                  json={report.json}
+                />
+              )}
             </>
           ) : (
             <Export

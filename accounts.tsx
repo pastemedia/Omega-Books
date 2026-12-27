@@ -20,18 +20,24 @@ const fmt = (n) =>
   });
 const side = (n) => fmt(Math.abs(n)) + (n < 0 ? " Cr" : n > 0 ? " Dr" : "");
 const line = () => ({ account: "", dr: "", cr: "" });
-const value = (s) =>
-  s === ""
-    ? 0
-    : /^\d+(\.\d{1,2})?$/.test(s)
-      ? Math.round(Number(s) * 100)
-      : NaN;
+const value = (s) => {
+  const clean = String(s ?? "")
+    .trim()
+    .replaceAll(",", "")
+    .replace(/^₹\s*/, "");
+  if (clean === "") return 0;
+  const normalized = clean.startsWith(".") ? "0" + clean : clean;
+  return /^\d+(\.\d{1,2})?$/.test(normalized)
+    ? Math.round(Number(normalized) * 100)
+    : NaN;
+};
 function period(day) {
   const yr = Number(day.slice(0, 4)) - (day.slice(5, 7) < "04" ? 1 : 0);
   return { from: yr + "-04-01", to: day };
 }
 const buttons = [
   "Trial balance",
+  "Chart of accounts",
   "General ledger",
   "Journals",
   "Profit & loss",
@@ -69,7 +75,9 @@ export function Accounts({
     [view, tab] = useState(gst ? gstButtons[0] : buttons[0]),
     [account, select] = useState("Cash"),
     [editing, edit] = useState<any>(null),
-    [query, Q] = useState("");
+    [query, Q] = useState(""),
+    [showZero, setShowZero] = useState(false),
+    [ageSide, setAgeSide] = useState("All");
   const { from, to } = range;
   const f = db.finance || {};
   const data = useMemo(() => books(db, from, to), [db, from, to]);
@@ -110,11 +118,13 @@ export function Accounts({
       Q(d.no);
     }
   }
-  const field = (key, label, type = "text") => (
+  const field = (key, label, type = "text", req = false) => (
     <label>
       {label}
+      {req ? " *" : ""}
       <input
         type={type}
+        required={req}
         value={editing[key] || ""}
         onChange={(e) => edit({ ...editing, [key]: e.target.value })}
       />
@@ -142,15 +152,21 @@ export function Accounts({
           <h3>{view}</h3>
           <button
             onClick={() =>
-              csv([
-                ["Company", db.settings.name],
-                ["Report", view, view === "General ledger" ? account : ""],
-                ["From", from || "Inception", "To", to || "All dates"],
-                heads,
-                ...rows.map((row) =>
-                  row.map((v, j) => (payable(v, j) ? v / 100 : v)),
-                ),
-              ])
+              csv(
+                [
+                  ["Company", db.settings.name],
+                  ["Report", view, view === "General ledger" ? account : ""],
+                  ["From", from || "Inception", "To", to || "All dates"],
+                  ...(view === "General ledger" && query
+                    ? [["Filter", query]]
+                    : []),
+                  heads,
+                  ...rows.map((row) =>
+                    row.map((v, j) => (payable(v, j) ? v / 100 : v)),
+                  ),
+                ],
+                (gst ? "GST-" : "Accounts-") + view,
+              )
             }
           >
             <Download />
@@ -176,41 +192,61 @@ export function Accounts({
     function update(j, key, val) {
       edit({
         ...e,
-        lines: lines.map((l, i) => (i === j ? { ...l, [key]: val } : l)),
+        lines: lines.map((l, i) =>
+          i === j
+            ? {
+                ...l,
+                [key]: val,
+                ...(key === "dr" && val ? { cr: "" } : {}),
+                ...(key === "cr" && val ? { dr: "" } : {}),
+              }
+            : l,
+        ),
       });
     }
     async function submit(ev) {
       ev.preventDefault();
       const op = { ...e };
       if (k === "journal") {
-        if (
-          lines.some((l) => !!value(l.dr) === !!value(l.cr)) ||
-          !Number.isFinite(dr + cr) ||
-          dr !== cr
-        )
+        const badIdx = lines.findIndex(
+          (l) => !l.account || !!value(l.dr) === !!value(l.cr),
+        );
+        if (badIdx >= 0)
+          return flash(
+            `Row ${badIdx + 1}: Choose an account and enter either debit or credit`,
+            true,
+          );
+        if (!Number.isFinite(dr + cr) || dr !== cr)
           return flash(
             "Enter either debit or credit for each line and balance both totals",
+            true,
           );
         op.lines = lines.map((l) => ({
           account: l.account,
           amount: value(l.dr) - value(l.cr),
         }));
       }
-      if (
-        k === "lock" &&
-        !confirm(
-          e.date
-            ? "Close postings through " + e.date + "?"
-            : "Reopen the books for posting?",
+      if (k === "lock") {
+        const reopening = f.lock && (!e.date || e.date < f.lock);
+        if (reopening && !String(e.reason || "").trim())
+          return flash("Enter a reason for reopening or moving the closing date back", true);
+        if (
+          !confirm(
+            e.date
+              ? "Close postings through " + e.date + "?"
+              : "Reopen the books for posting? Filed GST periods may be affected.",
+          )
         )
-      )
-        return;
+          return;
+      }
       if (await apply(op)) {
         edit(null);
         if (k === "journal" || k === "reverse") {
           jump("Journals");
           if ((from && e.date < from) || (to && e.date > to))
-            setRange({ from: "", to: "" });
+            flash(
+              "Posted outside the current date filter. Click 'All dates' to view it.",
+            );
         }
       }
     }
@@ -223,6 +259,7 @@ export function Accounts({
                 {
                   journal: "New journal",
                   account: "New account",
+                  renameAccount: "Rename " + e.from,
                   lock: "Period close",
                   reverse: "Reverse " + e.no,
                   review: "Purchase review · " + e.no,
@@ -235,8 +272,12 @@ export function Accounts({
           </div>
           {k === "account" ? (
             <div className="form">
-              {field("name", "Account name")}
+              {field("name", "Account name", "text", true)}
               {picker("group", "Group", groups)}
+            </div>
+          ) : k === "renameAccount" ? (
+            <div className="form">
+              {field("name", "New account name", "text", true)}
             </div>
           ) : k === "lock" ? (
             <>
@@ -245,7 +286,11 @@ export function Accounts({
                 through this date. Kitchen tickets and drafts stay available.
                 Clear the date to reopen.
               </p>
-              {field("date", "Closed through", "date")}
+              <div className="form">
+                {field("date", "Closed through", "date")}
+                {f.lock && (!e.date || e.date < f.lock) &&
+                  field("reason", "Reason for reopening / moving back", "text", true)}
+              </div>
             </>
           ) : k === "review" ? (
             <>
@@ -366,10 +411,24 @@ export function Accounts({
       />
     );
     if (view === "Trial balance") {
-      const list = trial.filter((r) => filter(r.account + " " + r.group));
+      const list = trial.filter(
+        (r) =>
+          (showZero || r.opening || r.dr || r.cr || r.closing) &&
+          filter(r.account + " " + r.group),
+      );
       return (
         <>
-          {search}
+          <div className="row controls">
+            {search}
+            <label className="row" style={{ gap: 6, width: "auto" }}>
+              <input
+                type="checkbox"
+                checked={showZero}
+                onChange={(e) => setShowZero(e.target.checked)}
+              />
+              Show zero balances
+            </label>
+          </div>
           <p>
             Select an account to open its ledger. Opening and closing balances
             are positive for debits and negative for credits.
@@ -439,6 +498,57 @@ export function Accounts({
         </>
       );
     }
+    if (view === "Chart of accounts") {
+      const customNames = new Set((f.accounts || []).map((a) => a.name));
+      const allAccs = [...data.rows.values()].filter((r) =>
+        filter(r.account + " " + r.group),
+      );
+      return (
+        <>
+          {search}
+          {exportTable(
+            ["Account", "Group", "Type", "Closing", ""],
+            allAccs.map((r) => {
+              const isCustom = customNames.has(r.account);
+              return [
+                r.account,
+                r.group,
+                isCustom ? "Custom" : "Built-in",
+                r.closing,
+                owner && isCustom ? (
+                  <span className="tabs" style={{ margin: 0 }}>
+                    <button
+                      type="button"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        edit({ type: "renameAccount", from: r.account, name: r.account });
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }}
+                    >
+                      Rename
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        if (confirm(`Delete unused custom account '${r.account}'?`))
+                          apply({ type: "deleteAccount", name: r.account });
+                      }}
+                    >
+                      Delete
+                    </button>
+                  </span>
+                ) : (
+                  ""
+                ),
+              ];
+            }),
+            [3],
+            (i) => ledger(allAccs[i].account),
+          )}
+        </>
+      );
+    }
     if (view === "Journals") {
       const list = [...(f.entries || [])]
         .reverse()
@@ -460,9 +570,14 @@ export function Accounts({
               "Debit",
               "Credit",
               "User",
+              ...(owner ? ["Action"] : []),
             ],
-            list.flatMap((j) =>
-              j.lines.map((l) => [
+            list.flatMap((j) => {
+              const canRev =
+                owner &&
+                !j.reverses &&
+                !f.entries.some((e) => e.reverses === j.no);
+              return j.lines.map((l, idx) => [
                 j.date,
                 j.no,
                 j.note,
@@ -470,33 +585,35 @@ export function Accounts({
                 l.amount > 0 ? l.amount : "",
                 l.amount < 0 ? -l.amount : "",
                 j.user,
-              ]),
-            ),
+                ...(owner
+                  ? [
+                      idx === 0 && canRev ? (
+                        <button
+                          key={j.no}
+                          aria-label={"Reverse " + j.no}
+                          onClick={() => {
+                            edit({
+                              type: "reverse",
+                              no: j.no,
+                              date: today,
+                              note: "Reversal of " + j.no,
+                            });
+                            document
+                              .querySelector(".journalEditor, main")
+                              ?.scrollTo?.({ top: 0, behavior: "smooth" });
+                          }}
+                        >
+                          <ArrowLeftRight size={14} /> Reverse
+                        </button>
+                      ) : (
+                        ""
+                      ),
+                    ]
+                  : []),
+              ]);
+            }),
             [4, 5],
           )}
-          {owner &&
-            list
-              .filter(
-                (j) =>
-                  !j.reverses && !f.entries.some((e) => e.reverses === j.no),
-              )
-              .map((j) => (
-                <button
-                  className="reverse"
-                  key={j.no}
-                  onClick={() =>
-                    edit({
-                      type: "reverse",
-                      no: j.no,
-                      date: today,
-                      note: "Reversal of " + j.no,
-                    })
-                  }
-                >
-                  <ArrowLeftRight />
-                  Reverse {j.no}
-                </button>
-              ))}
         </>
       );
     }
@@ -582,13 +699,56 @@ export function Accounts({
         docs = db.docs.filter((d) => d.date <= end),
         due = balances(docs);
       const list = docs
-        .filter((d) => due.get(d.id) > 0)
+        .filter(
+          (d) =>
+            due.get(d.id) > 0 &&
+            (ageSide === "All" ||
+              (ageSide === "Receivables"
+                ? d.kind === "Sale"
+                : d.kind === "Purchase")) &&
+            filter((d.person?.name || "") + " " + d.no),
+        )
         .sort((a, b) => a.date.localeCompare(b.date));
+      const buckets = { "0–30": 0, "31–60": 0, "61–90": 0, "91+": 0 };
+      for (const d of list) {
+        const days = (Date.parse(end) - Date.parse(d.date)) / 86400000;
+        const b =
+          days <= 30
+            ? "0–30"
+            : days <= 60
+              ? "31–60"
+              : days <= 90
+                ? "61–90"
+                : "91+";
+        buckets[b] += due.get(d.id);
+      }
       return (
         <>
+          <div className="row controls">
+            <div className="tabs" style={{ margin: 0 }}>
+              {["All", "Receivables", "Payables"].map((s) => (
+                <button
+                  key={s}
+                  className={ageSide === s ? "active" : ""}
+                  onClick={() => setAgeSide(s)}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+            {search}
+          </div>
+          <div className="drawerStats">
+            {Object.entries(buckets).map(([b, amt]) => (
+              <div key={b}>
+                <small>{b} days</small>
+                <strong>{fmt(amt)}</strong>
+              </div>
+            ))}
+          </div>
           <p>
-            Invoice age at {end}, measured from issue date across all open
-            invoices. Unallocated advances and standalone returns are separate.
+            Invoice age at {end}, measured from issue date across open invoices.
+            Unallocated advances and standalone returns are separate.
           </p>
           {exportTable(
             ["Party", "Type", "Invoice", "Issued", "Days", "Bucket", "Open"],
@@ -885,7 +1045,7 @@ export function Accounts({
           <div className="tabs">
             <button onClick={() => edit({ type: "lock", date: f.lock || "" })}>
               <LockKeyhole />
-              {f.lock || "Close period"}
+              {f.lock ? "Locked through " + f.lock : "Close period"}
             </button>
             <button onClick={() => edit({ type: "account", group: "Assets" })}>
               New account

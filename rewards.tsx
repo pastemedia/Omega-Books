@@ -135,6 +135,11 @@ export function Rewards({ db, apply, Table, Form, csv, preview }) {
               e.preventDefault();
               if (
                 gift &&
+                !(paise(v.amount) > 0)
+              )
+                return;
+              if (
+                gift &&
                 !confirm(
                   "Confirm receipt of " +
                     M(paise(v.amount)) +
@@ -200,7 +205,9 @@ export function Rewards({ db, apply, Table, Form, csv, preview }) {
                       [
                         "party",
                         "Customer",
-                        db.parties.map((p) => [p.id, p.name]),
+                        db.parties
+                          .filter((p) => p.type !== "Supplier")
+                          .map((p) => [p.id, p.name]),
                       ],
                       [
                         "rate",
@@ -227,9 +234,14 @@ export function Rewards({ db, apply, Table, Form, csv, preview }) {
                         "amount",
                         v.percent ? "Percentage" : "Value (₹)",
                         "number",
-                        { min: 0.01, step: 0.01 },
+                        {
+                          required: true,
+                          min: 0.01,
+                          ...(v.percent ? { max: 100 } : {}),
+                          step: 0.01,
+                        },
                       ],
-                      ["expiry", "Expiry (optional)", "date"],
+                      ["expiry", "Expiry (optional)", "date", { min: date() }],
                       ...(gift
                         ? [
                             [
@@ -278,7 +290,11 @@ export function Rewards({ db, apply, Table, Form, csv, preview }) {
             value={q}
             onChange={(e) => Q(e.target.value)}
           />
-          <button onClick={() => csv([heads, ...visible.map((v) => v.row)])}>
+          <button
+            onClick={() =>
+              csv([heads, ...visible.map((v) => v.row)], "Rewards-" + tab)
+            }
+          >
             <Download /> Export CSV
           </button>
         </div>
@@ -336,7 +352,12 @@ export function Offers({ db, x, X, calc }) {
               min="0"
               step="1"
               value={x.points ?? ""}
-              onChange={(e) => X({ ...x, points: +e.target.value })}
+              onChange={(e) =>
+                X({
+                  ...x,
+                  points: e.target.value === "" ? "" : +e.target.value,
+                })
+              }
             />
           </label>
         )}
@@ -357,6 +378,9 @@ export function Offers({ db, x, X, calc }) {
           />
         </label>
       </div>
+      {calc.error && (x.coupon || x.giftCode || +x.points > 0) && (
+        <small className="outStock" role="alert">{calc.error}</small>
+      )}
       {r && (
         <p>
           Member {M(r.membership)} · Coupon {M(r.saving)} · Points{" "}
